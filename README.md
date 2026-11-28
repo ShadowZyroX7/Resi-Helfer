@@ -29,21 +29,25 @@ Alle Funktionen lassen sich einzeln an- und ausschalten. Dafür gibt es links ne
 
 **Statistik**
 - Auswertung nach Tag, Woche, Monat, Jahr und gesamt – direkt aus dem Münzverlauf des Spiels: Verdienst, Ausgaben, Bilanz, Einsätze, Ø pro Einsatz, Diagramm, häufigste Einsätze und Ausgaben nach Art.
+- **Einsätze nach Uhrzeit:** Zu welcher Stunde die meisten Einsätze abgeschlossen werden.
+- **Fahrzeug-Auslastung:** Alarme und Einsatzzeit je Fahrzeug sowie der Anteil der Zeit im Einsatz. Erfasst wird, solange die Leitstelle offen ist.
 
 **Realbau**
 - **Soll/Ist pro Wache:** Trag ein, welche echten Fahrzeuge an einer Wache stehen. Das Skript vergleicht mit deinem Spielstand und zeigt, was noch fehlt und was es kostet (Preise aus dem Fahrzeug-Shop). Mit „Ist übernehmen“ startest du vom aktuellen Bestand. Pro Fahrzeug lässt sich ein Funkrufname vormerken.
 - **Realbau im Wachenfenster:** Im Reiter „Fahrzeuge“ jeder Wache zeigt eine Karte Soll/Ist, was noch fehlt, die Kosten und die vorgemerkten Funkrufnamen (✓ wenn schon vorhanden).
-- **Kosten inkl. Ausbau:** Fehlen Stellplätze für die geplanten Fahrzeuge, rechnet das Skript den Ausbau mit ein (Staffel: Stufe 1–3 je 5.000, 4–6 je 10.000 …).
+- **Kosten inkl. Ausbau:** Fehlen Stellplätze für die geplanten Fahrzeuge, rechnet das Skript den Ausbau mit ein (Staffel: Stufe 1–3 je 5.000, 4–6 je 10.000 …). Die Start-Stellplätze je Wachentyp (z. B. Polizei 2, Rettungswache 1) liest es aus dem Wachenfenster.
+- **Kauf-Assistent:** Im Fahrzeug-Shop einer Wache sind die Fahrzeuge markiert, die laut Soll noch fehlen. Oben steht eine Übersicht mit Kosten. An jedem Fahrzeug steht der nächste vorgemerkte Funkrufname zum Kopieren.
 - **Wachen vormerken:** Noch nicht gebaute Wachen planen – mit Typ, Notiz, Soll, Funkrufnamen und Baukosten. Ist sie gebaut, überträgt „Ist gebaut → übernehmen“ alles auf die echte Wache.
 - **Vorgemerkte Wachen beim Kauf:** Im Gebäude-Shop und im Fenster „Neue Wache“ stehen deine vorgemerkten Wachen – Name und Adresse kopieren, oder per Knopf direkt ins Namensfeld bzw. in die Ortssuche eintragen.
 
 **Alarme**
-- Ton bei Sprechwunsch (S5) und bei neuem Anruf, blinkender Tab-Titel, Desktop-Benachrichtigung.
+- **Töne** (ein Modul, einzeln unter Einstellungen › Töne): Sprechwunsch (S5) und neuer Anruf, mit Lautstärke und Probehören. Dazu blinkender Tab-Titel und Desktop-Benachrichtigung.
 
 **Einsatzfenster**
 - **Einsatz-Check:** Benötigte Fahrzeuge, was schon vor Ort, unterwegs oder ausgewählt ist, dazu Vergütung und Dauer.
-- **Listenfilter:** „Nur freie“, „Nur benötigte“ und ein Umkreis in km.
+- **Listenfilter:** „Nur benötigte“ und ein Umkreis in km.
 - **Hotkeys (frei belegbar):** Alarmieren, Freigeben, Anlegen, mit Zusatztaste jeweils auch „& Schließen“ bzw. „& öffnen“. Mit **A** / **D** springst du zum vorherigen bzw. nächsten Einsatz, mit **Alt+Enter** alarmierst du und springst danach zum nächsten Einsatz.
+- **Alarmfax:** Der Einsatz als Faxblatt mit Stichwort, Einsatzort, Meldung, Mindestanforderung und den alarmierten Einheiten nach Wache. Du kannst es auch drucken. Es öffnet sich über das Drucker-Symbol im Einsatz-Check oder mit der Taste **P**.
 - **Stichwort fokussieren:** Beim Anlegen eines Einsatzes steht der Cursor sofort im Einsatzstichwort.
 
 ## Datenschutz

@@ -10,7 +10,8 @@
   const isMissionNewFrame = /^\/missionNew\/\d+/.test(location.pathname) && !!document.getElementById('newMissionNameInput');
   const isBuildingShopFrame = (/^\/departmentShop\/?$/.test(location.pathname) || /^\/departmentNew\/\d+/.test(location.pathname))
     && !!document.querySelector('.detail-header');
-  if (!isMainPage && !isMissionFrame && !isDepartmentFrame && !isMissionNewFrame && !isBuildingShopFrame) return;
+  const isVehicleShopFrame = /^\/vehicleShop\/\d+/.test(location.pathname) && !!document.querySelector('.detail-header');
+  if (!isMainPage && !isMissionFrame && !isDepartmentFrame && !isMissionNewFrame && !isBuildingShopFrame && !isVehicleShopFrame) return;
 
   console.log('[ReSi-Helfer] geladen:', isMainPage ? 'Leitstelle' : isMissionFrame ? 'Einsatzfenster'
     : isMissionNewFrame ? 'Einsatz anlegen' : 'Wache');
@@ -21,6 +22,7 @@
   const SETTINGS_KEY = 'resiHelfer.settings';
   const DEFAULTS = {
     statusbar: true,
+    sounds: true,            // Hauptschalter für alle Töne
     s5Sound: true,
     s5Title: true,
     callSound: true,
@@ -29,7 +31,6 @@
     missionColors: true,
     volume: 0.4,
     missionBox: true,        // Infobox "benötigte Fahrzeuge" im Einsatzfenster
-    listOnlyFree: false,     // Fahrzeugliste: nur S1/S2
     listOnlyNeeded: false,   // Fahrzeugliste: nur Fahrzeuge, die noch fehlen
     listBar: true,           // Filterleiste über der Fahrzeugliste anzeigen
     listMaxKm: 0,            // Fahrzeugliste: max. Entfernung in km (0 = alle)
@@ -39,6 +40,7 @@
     sharedMine: true,        // Freigaben: Symbol mit Anzahl eigener alarmierter Fahrzeuge
     sharedEnough: 4,         // ab so vielen eigenen Fahrzeugen gilt eine Freigabe als versorgt
     headerStats: true,       // Statistik-Leiste in der Kopfzeile
+    vehicleUtil: true,       // Fahrzeug-Auslastung erfassen (Statistik)
     countdownSoon: 30,       // Countdown wird ab so vielen Sekunden grün
     statusShowAll: false,    // Statusleiste: auch leere Status 5–8 zeigen
     tabCounters: true,       // Zähler an den Reitern Einsätze/Freigaben
@@ -46,6 +48,8 @@
     personnelMulti: true,    // Wachenfenster: Mehrfachauswahl beim Personal
     realbauDept: true,       // Wachenfenster: Realbau-Karte (Soll/Ist) im Reiter Fahrzeuge
     plannedInShop: true,     // Gebäude-Kauf: vorgemerkte Wachen anzeigen
+    buyAssist: true,         // Fahrzeug-Shop: fehlende Fahrzeuge laut Soll + nächster Funkrufname
+    alarmFax: true,          // Einsatzfenster: Alarmfax
     hotkeys: true,           // Tastenkürzel im Einsatzfenster und beim Einsatz anlegen
     missionNewFocus: true,   // Einsatz anlegen: Cursor direkt ins Einsatzstichwort
     buildingNotes: true,     // eigene Notizen an Wachen
@@ -59,6 +63,7 @@
       prevMission: 'A',
       nextMission: 'D',
       alarmNext: 'Alt+Enter',
+      fax: 'P',
     },
   };
   const settings = Object.assign({}, DEFAULTS, JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}'));
@@ -116,12 +121,27 @@
   const rowSortName = (plannedNames, istNames) =>
     (plannedNames || []).find(Boolean) || [...(istNames || [])].sort(callCmp)[0] || '';
 
-  // Ausbau: Stellplätze = Ausbaustufe + 1. Preis je weiterem Stellplatz nach der im Spiel beobachteten Staffel:
+  // Ausbau: Stellplätze = Ausbaustufe + (Start-Stellplätze des Typs − 1). Die Start-Stellplätze unterscheiden sich je
+  // Wachentyp (Feuerwache/Polizei 2, Rettungswache 1 …). Das Spiel nennt sie nur im Wachenfenster ("Stellplätze belegt x / y"),
+  // deshalb lernt das Skript sie dort und merkt sie sich pro Typ.
+  const SLOT_KEY = 'resiHelfer.slotBase'; // { gebäudetyp: stellplätze auf Stufe 1 }
+  const SLOT_SEEN = { 1: 2, 3: 1, 5: 2 }; // im Spiel beobachtet
+  const slotBase = type => +readJSON(SLOT_KEY, {})[type] || SLOT_SEEN[type] || 2;
+  function learnSlotBase(type, level, capacity) {
+    if (!type || !level || !capacity) return;
+    const base = capacity - level + 1;
+    if (base < 1 || base > 10) return;
+    const m = readJSON(SLOT_KEY, {});
+    if (m[type] !== base) { m[type] = base; localStorage.setItem(SLOT_KEY, JSON.stringify(m)); }
+  }
+  // "Stellplätze belegt 2 / 2" aus einem Wachenfenster lesen
+  const readCapacity = root => +((root.textContent || '').replace(/\s+/g, ' ').match(/Stellplätze belegt\s*\d+\s*\/\s*(\d+)/)?.[1] || 0);
+  // Preis je weiterem Stellplatz nach der im Spiel beobachteten Staffel:
   // Stufe 1–3: 5.000, 4–6: 10.000, 7–9: 15.000 … (alle 3 Stufen +5.000)
   const slotPrice = level => 5000 * Math.max(1, Math.ceil(level / 3));
   // Wie viele Stellplätze fehlen für so viele Fahrzeuge, und was kosten sie?
-  function expansion(level, vehiclesAfter, maxLevel) {
-    let L = Math.max(1, +level || 1), need = Math.max(0, vehiclesAfter - (L + 1)), cost = 0, slots = 0;
+  function expansion(level, vehiclesAfter, maxLevel, base = 2) {
+    let L = Math.max(1, +level || 1), need = Math.max(0, vehiclesAfter - (L + base - 1)), cost = 0, slots = 0;
     while (need > 0 && (!maxLevel || L < maxLevel)) { cost += slotPrice(L); L++; need--; slots++; }
     return { slots, cost, blocked: need }; // blocked: Fahrzeuge, die selbst auf Höchststufe nicht hineinpassen
   }
@@ -165,6 +185,7 @@
     ['prevMission', 'Vorheriger Einsatz',      'Einsatzfenster – springt in der Einsatzliste nach oben'],
     ['nextMission', 'Nächster Einsatz',        'Einsatzfenster – springt in der Einsatzliste nach unten'],
     ['alarmNext',  'Alarmieren & nächster Einsatz', 'Einsatzfenster – alarmiert und springt danach zum nächsten Einsatz'],
+    ['fax',        'Alarmfax',                 'Einsatzfenster – Einsatz als Faxblatt zeigen'],
   ];
   // "Ctrl+Shift+Enter" aus einem Tastendruck; Buchstaben/Ziffern unabhängig von Shift
   function comboFromEvent(e) {
@@ -245,6 +266,7 @@
   if (isDepartmentFrame) { runDepartmentFrame(); return; }
   if (isMissionNewFrame) { runMissionNewFrame(); return; }
   if (isBuildingShopFrame) { runBuildingShopFrame(); return; }
+  if (isVehicleShopFrame) { runVehicleShopFrame(); return; }
 
   // =====================================================================
   // CSS
@@ -451,7 +473,7 @@
     const isNew = [...ids].some(id => !knownS5.has(id));
     knownS5 = ids;
 
-    if (isNew && settings.s5Sound) beep(SOUND_S5);
+    if (isNew && settings.sounds && settings.s5Sound) beep(SOUND_S5);
     if (settings.s5Title && ids.size > 0) {
       const text = `🔴 ${ids.size}× Sprechwunsch!`;
       if (titleAlert !== text) setTitleAlert(text);
@@ -720,7 +742,7 @@
     const fresh = [...now].filter(id => !knownCalls.has(id));
     knownCalls = now;
     if (!fresh.length) return;
-    if (settings.callSound) beep(SOUND_CALL);
+    if (settings.sounds && settings.callSound) beep(SOUND_CALL);
     if (settings.callDesktop && 'Notification' in window && Notification.permission === 'granted' && document.hidden) {
       const card = callsPanel.querySelector(`.call[usermissionid="${fresh[0]}"] .answers`);
       const body = card?.getAttribute('object') || 'Neuer Notruf eingegangen';
@@ -744,21 +766,23 @@
       ['sharedMine',    'Eigene Fahrzeuge bei Freigaben', 'Zeigt, wie viele deiner Fahrzeuge bei einer Freigabe sind'],
       ['buildingNotes', 'Wachen-Notizen',        'Eigene Notizen an jeder Wache'],
       ['headerStats',   'Tagesleiste',           'Einsätze, freie Fahrzeuge und Tagesverdienst oben'],
+      ['vehicleUtil',   'Fahrzeug-Auslastung',   'Erfasst Alarme und Einsatzzeit je Fahrzeug für die Statistik'],
       ['tabCounters',   'Reiter-Zähler',         'Neue und gesamte Einsätze an „Einsätze“ und „Freigaben“'],
       ['personnel',     'Personal',              'Vorhandenes und benötigtes Personal pro Wache'],
       ['personnelMulti','Personal-Mehrfachauswahl', 'Mehrere Personen auf einmal einem Fahrzeug oder Lehrgang zuordnen'],
       ['realbauDept',   'Realbau im Wachenfenster', 'Soll/Ist und Funkrufnamen direkt bei der Wache'],
       ['plannedInShop', 'Vorgemerkte Wachen beim Kauf', 'Name und Adresse beim Bau einer neuen Wache kopieren oder eintragen'],
+      ['buyAssist',     'Kauf-Assistent',        'Fahrzeug-Shop: was laut Soll fehlt und welcher Funkrufname als Nächstes dran ist'],
+      ['alarmFax',      'Alarmfax',              'Einsatz als Faxblatt mit Einsatzort, Meldung und alarmierten Einheiten – auch zum Drucken'],
     ]],
     ['Alarme', [
-      ['s5Sound',       'Sprechwunsch-Ton',      'Ton, wenn ein Fahrzeug Status 5 meldet'],
+      ['sounds',        'Töne',                  'Sprechwunsch- und Anruf-Ton – einzeln unter Einstellungen › Töne'],
       ['s5Title',       'Sprechwunsch im Tab',   'Tab-Titel blinkt bei offenem Sprechwunsch'],
-      ['callSound',     'Anruf-Ton',             'Ton bei neuem Notruf'],
       ['callDesktop',   'Desktop-Hinweis',       'Benachrichtigung bei Notruf im Hintergrund'],
     ]],
     ['Einsatzfenster', [
       ['missionBox',    'Einsatz-Check',         'Benötigte Fahrzeuge, Vergütung, Dauer'],
-      ['listBar',       'Listenfilter',          '„Nur freie“, „Nur benötigte“, Umkreis'],
+      ['listBar',       'Listenfilter',          '„Nur benötigte“ und Umkreis'],
       ['hotkeys',       'Einsatz-Hotkeys',       'Eigene Tasten fürs Alarmieren, Freigeben und Anlegen'],
       ['missionNewFocus','Stichwort fokussieren', 'Beim Einsatz anlegen steht der Cursor sofort im Einsatzstichwort'],
     ]],
@@ -1151,6 +1175,70 @@
     if (hs.dataset.html !== html) { hs.dataset.html = html; hs.innerHTML = html; renderFa(hs); }
   }
   setInterval(renderHeaderStats, 1500);
+
+  // =====================================================================
+  // Fahrzeug-Auslastung: alle 5 s den Status jedes Fahrzeugs ablesen und pro Tag aufsummieren.
+  // Erfasst nur, solange die Leitstelle offen ist.
+  // =====================================================================
+  const UTIL_KEY = 'resiHelfer.util'; // { 'JJJJ-MM-TT': { _seen: ms, [fahrzeugId]: { n: name, t: typ, a: alarme, b: einsatzMs } } }
+  const BUSY = new Set([3, 4, 7, 8]); // Anfahrt, am Einsatzort, Patient/Transport, am Zielort
+  let util = readJSON(UTIL_KEY, {});
+  let utilLast = Date.now();
+  const utilPrev = new Map();
+  function utilTick() {
+    const now = Date.now();
+    const dt = Math.min(now - utilLast, 120000); // lange Pausen (PC im Ruhezustand) nicht mitzählen
+    utilLast = now;
+    if (!settings.vehicleUtil) return;
+    const d = (util[todayStr()] ||= { _seen: 0 });
+    d._seen += dt;
+    departments.querySelectorAll('.vehicle[uservehicleid]').forEach(v => {
+      const id = v.getAttribute('uservehicleid');
+      const s = vehicleStatus(v);
+      const spans = v.querySelectorAll('.vehicle-name span');
+      const e = (d[id] ||= { n: '', t: '', a: 0, b: 0 });
+      e.n = spans[0]?.textContent.trim() || e.n;
+      e.t = (spans[1]?.textContent.trim() || e.t).replace(/^\(|\)$/g, '');
+      if (BUSY.has(s)) e.b += dt;
+      const prev = utilPrev.get(id);
+      if (s === 3 && prev !== undefined && !BUSY.has(prev) && prev !== 5) e.a++; // neu alarmiert
+      utilPrev.set(id, s);
+    });
+    // nur gut ein Jahr aufheben
+    const keys = Object.keys(util).sort();
+    while (keys.length > 400) delete util[keys.shift()];
+    localStorage.setItem(UTIL_KEY, JSON.stringify(util));
+  }
+  setInterval(utilTick, 5000);
+
+  // Statistik-Karte: Auslastung im gewählten Zeitraum
+  function utilCard(per) {
+    if (!settings.vehicleUtil) return '';
+    const days = Object.entries(util).filter(([k]) => { const t = new Date(k + 'T12:00:00').getTime(); return t >= per.start && t < per.end; });
+    const seen = days.reduce((t, [, d]) => t + (d._seen || 0), 0);
+    const veh = {};
+    days.forEach(([, d]) => Object.entries(d).forEach(([id, e]) => {
+      if (id === '_seen') return;
+      const x = (veh[id] ||= { n: e.n, t: e.t, a: 0, b: 0 });
+      x.n = e.n || x.n; x.t = e.t || x.t; x.a += e.a; x.b += e.b;
+    }));
+    const rows = Object.values(veh).sort((a, b) => b.b - a.b || callCmp(a.n, b.n));
+    const hm = ms => { const m = Math.round(ms / 60000); return `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')} h`; };
+    return `
+      <div class="rh-st-card">
+        <h4>Fahrzeug-Auslastung <small class="rh-st-sub">${seen ? `erfasst: ${hm(seen)} Leitstelle offen` : 'wird erfasst, solange die Leitstelle offen ist'}</small></h4>
+        ${rows.length ? `
+          <div class="rh-ut-row rh-ut-th"><span>Fahrzeug</span><span>Alarme</span><span>Im Einsatz</span><span>Anteil</span></div>
+          ${rows.map(r => {
+            const pct = seen ? Math.min(100, Math.round(r.b / seen * 100)) : 0;
+            return `<div class="rh-ut-row">
+              <span class="rh-st-name" title="${esc(r.n)}"><b>${esc(r.n)}</b> <small>${esc(r.t)}</small></span>
+              <span>${r.a}</span><span>${hm(r.b)}</span>
+              <span class="rh-ut-pct"><i style="width:${pct}%"></i><em>${pct} %</em></span>
+            </div>`;
+          }).join('')}` : '<div class="rh-st-empty">Noch keine Daten für diesen Zeitraum.</div>'}
+      </div>`;
+  }
   renderHeaderStats();
 
   // Grenzdaten der entfernten Kartenfunktion (bis 0.10.0) aus dem Browser-Speicher löschen
@@ -1165,7 +1253,9 @@
     missionColors: '<circle cx="7" cy="12" r="3"/><circle cx="17" cy="6.5" r="3"/><circle cx="17" cy="17.5" r="3"/>',
     missionInfo:   '<circle cx="12" cy="12" r="8.5"/><path d="M14.5 9.5c-.5-1-1.4-1.5-2.5-1.5-1.5 0-2.5.8-2.5 2s1 1.6 2.5 2 2.5.8 2.5 2-1 2-2.5 2c-1.1 0-2-.5-2.5-1.5M12 6.5V8M12 16v1.5"/>',
     buildingNotes: '<path d="M4 4h11l5 5v11H4z"/><path d="M15 4v5h5M8 13h8M8 17h5"/>',
+    vehicleUtil:   '<circle cx="12" cy="12" r="9"/><path d="M12 12l4-4M12 3v2M21 12h-2"/>',
     headerStats:   '<path d="M3 17l5-5 4 4 8-8"/><path d="M15 8h5v5"/>',
+    sounds:        '<path d="M11 5L6 9H2v6h4l5 4V5z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14"/>',
     s5Sound:       '<rect x="7" y="7" width="10" height="14" rx="2"/><path d="M10 7V3M10 11h4M10 15h4"/>',
     s5Title:       '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 9h18M7 5v4"/>',
     callSound:     '<path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2"/>',
@@ -1176,6 +1266,8 @@
     sharedMine:    '<path d="M3 16V8h11v8M14 11h4l3 3v2h-7"/><circle cx="7" cy="17" r="2"/><circle cx="17" cy="17" r="2"/><path d="M5 5h4"/>',
     tabCounters:   '<rect x="3" y="7" width="18" height="13" rx="2"/><path d="M3 11h18M9 7V4h6v3"/>',
     personnelMulti:'<rect x="3" y="4" width="6" height="6" rx="1"/><path d="M4.5 7l1 1 2-2"/><rect x="3" y="14" width="6" height="6" rx="1"/><path d="M4.5 17l1 1 2-2M12 7h9M12 17h9"/>',
+    buyAssist:     '<path d="M3 4h2l2.5 11h11L21 7H6.2"/><circle cx="9" cy="19" r="1.5"/><circle cx="17" cy="19" r="1.5"/><path d="M12 8v4M10 10h4"/>',
+    alarmFax:      '<path d="M7 9V3h10v6"/><rect x="3" y="9" width="18" height="9" rx="2"/><path d="M7 14h10v7H7z"/>',
     plannedInShop: '<path d="M3 21V9l9-6 9 6v12"/><path d="M12 10v6M9 13h6"/>',
     realbauDept:   '<path d="M3 21V9l9-6 9 6v12"/><path d="M9 21v-6h6v6"/>',
     personnel:     '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.5a3.5 3.5 0 0 1 0 7M21.5 20a6.5 6.5 0 0 0-4-6"/>',
@@ -1302,6 +1394,14 @@
     #rh-cc .rh-cc-row.rh-rec { background:#21242b; box-shadow:inset 3px 0 0 #28a745; }
     #rh-cc .rh-combo em { color:#28a745; }
     #rh-cc .rh-cc-row input[type=number] { background:#282c35; border:0; border-radius:100px; padding:5px 12px; }
+    #rh-cc .rh-num { display:inline-flex; align-items:center; gap:2px; background:#282c35; border-radius:100px; padding:3px; }
+    #rh-cc .rh-num input[type=number] { width:46px; padding:4px 2px; background:transparent; border:0; text-align:right; color:#fff;
+      font:700 13px "Segoe UI", sans-serif; -moz-appearance:textfield; appearance:textfield; }
+    #rh-cc .rh-num input::-webkit-outer-spin-button, #rh-cc .rh-num input::-webkit-inner-spin-button { -webkit-appearance:none; margin:0; }
+    #rh-cc .rh-num-unit { min-width:26px; color:#b1b1b1; font-size:11.5px; font-weight:700; }
+    #rh-cc .rh-num-btn { width:26px; height:26px; border-radius:100px; border:2px solid #b1b1b1; background:transparent; color:#b1b1b1;
+      font:700 15px/1 Arial, sans-serif; cursor:pointer; padding:0; display:grid; place-items:center; }
+    #rh-cc .rh-num-btn:hover { border-color:#28a745; color:#28a745; }
     #rh-cc .rh-cc-row input[type=range] { accent-color:#28a745; }
     #rh-cc kbd { background:#282c35; border-color:rgba(255,255,255,.18); }
     #rh-cc .rh-sw { background:#3c414b; }
@@ -1346,6 +1446,15 @@
     #rh-cc .rh-st-loading { background:#21242b; border-radius:12.5px; padding:40px 20px; text-align:center; color:#fff; }
     #rh-cc .rh-st-loading small { color:#b1b1b1; }
     #rh-cc .rh-st-foot { display:flex; align-items:center; gap:12px; justify-content:space-between; font-size:11.5px; color:#b1b1b1; }
+    #rh-cc .rh-st-sub { font-weight:400; color:#b1b1b1; font-size:11.5px; margin-left:6px; }
+    #rh-cc .rh-st-chart-sm { height:110px; }
+    #rh-cc .rh-ut-row { display:grid; grid-template-columns:minmax(0,1fr) 60px 80px 140px; align-items:center; gap:10px; padding:6px 0; font-size:12.5px; }
+    #rh-cc .rh-ut-row + .rh-ut-row { border-top:1px solid rgba(255,255,255,.06); }
+    #rh-cc .rh-ut-th { color:#b1b1b1; font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:.04em; }
+    #rh-cc .rh-ut-row small { color:#b1b1b1; }
+    #rh-cc .rh-ut-pct { position:relative; height:16px; border-radius:100px; background:#282c35; overflow:hidden; }
+    #rh-cc .rh-ut-pct i { position:absolute; inset:0 auto 0 0; background:#28a745; border-radius:100px; }
+    #rh-cc .rh-ut-pct em { position:relative; display:block; text-align:center; font:700 10.5px/16px Arial, sans-serif; font-style:normal; color:#fff; }
 
     /* ---- Realbau ---- */
     #rh-cc .rh-rb-st { background:#21242b; border-radius:12.5px; margin-bottom:12px; overflow:hidden; }
@@ -1503,9 +1612,20 @@
       const sw = (k, label, hint) => `
         <div class="rh-cc-row rh-toggle${settings[k] ? ' rh-on' : ''}" data-k="${k}">
           <div class="rh-cc-lbl"><b>${label}</b><small>${hint}</small></div><span class="rh-sw"></span></div>`;
+      // Zahlenfeld mit eigenen − / + Knöpfen statt der kleinen Browser-Pfeile
+      const num = (k, min, max, step, unit) => `
+        <div class="rh-num">
+          <button type="button" class="rh-num-btn" data-num="-" title="weniger">−</button>
+          <input type="number" min="${min}" max="${max}" step="${step}" data-set="${k}" value="${settings[k]}">
+          <span class="rh-num-unit">${unit}</span>
+          <button type="button" class="rh-num-btn" data-num="+" title="mehr">+</button>
+        </div>`;
       body.innerHTML = `
-        <div class="rh-cc-sec"><h3>${secIcon('s5Sound')} Töne</h3><div class="rh-cc-rows">
-          <div class="rh-cc-row"><div class="rh-cc-lbl"><b>Lautstärke</b><small>Gilt für Sprechwunsch- und Anruf-Ton</small></div>
+        <div class="rh-cc-sec"><h3>${secIcon('sounds')} Töne</h3><div class="rh-cc-rows">
+          ${sw('sounds', 'Töne aktiv', 'Hauptschalter für alle Töne des ReSi-Helfers – darunter einzeln wählbar')}
+          ${sw('s5Sound', 'Sprechwunsch-Ton', 'Wenn ein Fahrzeug Status 5 meldet')}
+          ${sw('callSound', 'Anruf-Ton', 'Bei jedem neuen Notruf')}
+          <div class="rh-cc-row"><div class="rh-cc-lbl"><b>Lautstärke</b><small>Gilt für alle Töne</small></div>
             <input type="range" min="0" max="1" step="0.05" data-set="volume" value="${settings.volume}"></div>
           <div class="rh-cc-row"><div class="rh-cc-lbl"><b>Probehören</b><small>Browser spielen Töne erst nach einem Klick auf die Seite</small></div>
             <div class="rh-cc-btns"><button class="rh-btn" data-test="s5">▶ Sprechwunsch</button><button class="rh-btn" data-test="call">▶ Anruf</button></div></div>
@@ -1514,16 +1634,15 @@
         <div class="rh-cc-sec"><h3>${secIcon('statusbar')} Leitstelle</h3><div class="rh-cc-rows">
           ${sw('statusShowAll', 'Alle Status in der Statusleiste', 'Auch leere Status 5–8 anzeigen')}
           <div class="rh-cc-row"><div class="rh-cc-lbl"><b>Countdown hervorheben</b><small>Restzeit wird grün, wenn weniger als so viele Sekunden übrig sind</small></div>
-            <input type="number" min="0" max="600" step="5" data-set="countdownSoon" value="${settings.countdownSoon}"></div>
+            ${num('countdownSoon', 0, 600, 5, 's')}</div>
           <div class="rh-cc-row"><div class="rh-cc-lbl"><b>Freigabe gilt als versorgt ab</b>
             <small>So viele <u>eigene</u> Fahrzeuge bei einer Verbandsfreigabe – dann wird sie grün markiert und rutscht in der Liste nach unten</small></div>
-            <input type="number" min="1" max="50" step="1" data-set="sharedEnough" value="${settings.sharedEnough}"></div>
+            ${num('sharedEnough', 1, 50, 1, 'Fzg.')}</div>
         </div></div>
 
         <div class="rh-cc-sec"><h3>${secIcon('listBar')} Einsatzfenster</h3><div class="rh-cc-rows">
           <div class="rh-cc-row"><div class="rh-cc-lbl"><b>Umkreis der Fahrzeugliste</b><small>Fahrzeuge weiter weg ausblenden (0 = alle zeigen)</small></div>
-            <input type="number" min="0" max="30" step="1" data-set="listMaxKm" value="${settings.listMaxKm}"></div>
-          ${sw('listOnlyFree', 'Nur freie Fahrzeuge', 'Voreinstellung für „Nur freie (S1/S2)“')}
+            ${num('listMaxKm', 0, 30, 1, 'km')}</div>
           ${sw('listOnlyNeeded', 'Nur benötigte Fahrzeuge', 'Voreinstellung für „Nur benötigte“')}
         </div></div>
 
@@ -1716,6 +1835,24 @@
     expenses.forEach(r => { const g = expenseGroup(r[2]); (groups[g] ||= { n: 0, v: 0 }); groups[g].n++; groups[g].v -= r[1]; });
     const topGroups = Object.entries(groups).sort((a, b) => b[1].v - a[1].v);
 
+    // Einsätze nach Uhrzeit (Zeitpunkt des Abschlusses laut Münzverlauf)
+    const hours = Array(24).fill(0);
+    missions.forEach(r => { hours[new Date(r[0]).getHours()]++; });
+    const hMax = Math.max(1, ...hours);
+    const peak = hours.indexOf(Math.max(...hours));
+    const nowHour = statRange === 'day' && statShift === 0 ? new Date().getHours() : -1;
+    const hoursCard = `
+      <div class="rh-st-card">
+        <h4>Einsätze nach Uhrzeit <small class="rh-st-sub">abgeschlossen${missions.length ? ` · am meisten ${peak}–${peak + 1} Uhr` : ''}</small></h4>
+        <div class="rh-st-chart rh-st-chart-sm">
+          ${hours.map((n, h) => `
+            <div class="rh-st-bar${n ? '' : ' rh-zero'}${h === nowHour ? ' rh-now' : ''}" title="${h}–${h + 1} Uhr: ${n} ${n === 1 ? 'Einsatz' : 'Einsätze'}">
+              <i style="height:${Math.max(2, (n / hMax) * 100)}%"></i>
+              <span>${h % 3 === 0 ? h : '&nbsp;'}</span>
+            </div>`).join('')}
+        </div>
+      </div>`;
+
     const first = tx.rows.length ? new Date(tx.rows[tx.rows.length - 1][0]) : null;
     const status = txProgress || txError || (tx.updated
       ? `Stand ${new Date(tx.updated).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })} · ${nf(tx.rows.length)} Buchungen${first ? ` seit ${dmy(first)}${first.getFullYear()}` : ''}`
@@ -1755,10 +1892,14 @@
         </div>
       </div>
 
+      ${hoursCard}
+
       <div class="rh-st-cols">
         <div class="rh-st-card"><h4>Häufigste Einsätze</h4>${list(topTypes, 'Keine Einsätze in diesem Zeitraum', 'rh-pos')}</div>
         <div class="rh-st-card"><h4>Ausgaben</h4>${list(topGroups, 'Keine Ausgaben in diesem Zeitraum', 'rh-neg')}</div>
-      </div>`}
+      </div>
+
+      ${utilCard(per)}`}
 
       <div class="rh-st-foot"><span>${status}</span>
         <button class="rh-btn" data-act="txReload" ${txLoading ? 'disabled' : ''}>${txLoading ? 'Lädt …' : 'Aktualisieren'}</button></div>`;
@@ -1808,6 +1949,16 @@
       } catch (e) { /* dann Grundpreis */ }
       localStorage.setItem('resiHelfer.buildingNames',
         JSON.stringify(Object.fromEntries([...rbTypes].map(([id, t]) => [id, t.buildingName]))));
+      const learned = readJSON(SLOT_KEY, {});
+      for (const b of buildings) {
+        if (learned[b.buildingType] && !force) continue;
+        if (rbTypes.get(b.buildingType)?.buildingCategory !== 'department') continue;
+        try {
+          const doc = new DOMParser().parseFromString(await fetch('department/' + b.userBuildingID).then(r => r.text()), 'text/html');
+          learnSlotBase(b.buildingType, b.level, readCapacity(doc.body));
+          learned[b.buildingType] = true;
+        } catch (e) { /* dann Erfahrungswert */ }
+      }
       for (const b of buildings) {
         if (rbCatalog[b.buildingType] && !force) continue;
         try { rbCatalog[b.buildingType] = await loadShop(b, force); } catch (e) { rbCatalog[b.buildingType] = []; }
@@ -1855,7 +2006,7 @@
     const vehCost = rows.reduce((t, r) => t + r.missing * r.coins, 0);
     // Ausbau: alle Fahrzeuge nach dem Kauf brauchen einen Stellplatz (neue Wachen starten auf Stufe 1)
     const type = rbTypes.get(+b.buildingType);
-    const exp = expansion(isNew ? 1 : b.level, stationVehicles.length + missingSum, type?.maxLevel);
+    const exp = expansion(isNew ? 1 : b.level, stationVehicles.length + missingSum, type?.maxLevel, slotBase(b.buildingType));
     const buildCost = isNew ? (type?.shopMuenzen || type?.defaultMuenzen || 0) : 0;
     return {
       cat, rows, sollSum, done, isNew, type, exp, vehCost, buildCost,
@@ -1995,7 +2146,7 @@
           </div>` : ''}
         </div>`;
       }).join('') || '<div class="rh-st-empty">Keine Wachen mit Fahrzeugen gefunden.</div>'}
-      <div class="rh-st-foot"><span>${rbError || `Stand ${new Date(rbLoaded).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })} · Fahrzeugpreise aus dem Shop · Ausbau geschätzt (Stufe 1–3: 5.000, 4–6: 10.000 … je Stellplatz)`}</span>
+      <div class="rh-st-foot"><span>${rbError || `Stand ${new Date(rbLoaded).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })} · Fahrzeugpreise aus dem Shop · Ausbau geschätzt (Start-Stellplätze je Wachentyp, Stufe 1–3: 5.000, 4–6: 10.000 … je Stellplatz)`}</span>
         <button class="rh-btn" data-rb-act="reload" ${rbLoading ? 'disabled' : ''}>${rbLoading ? 'Lädt …' : 'Aktualisieren'}</button></div>`;
     if (rbForm) document.getElementById('rh-rbp-name')?.focus();
   }
@@ -2107,6 +2258,14 @@
   }
 
   async function onCenterClick(e) {
+    const numBtn = e.target.closest('[data-num]');
+    if (numBtn) {
+      const input = numBtn.parentElement.querySelector('input[type="number"]');
+      const step = +input.step || 1, min = +input.min, max = +input.max;
+      const v = Math.min(max, Math.max(min, (+input.value || 0) + (numBtn.dataset.num === '+' ? step : -step)));
+      if (v !== +input.value) { input.value = v; input.dispatchEvent(new Event('change', { bubbles: true })); }
+      return;
+    }
     const rbEl = e.target.closest('[data-rb-act],[data-rb-toggle]');
     if (rbEl) { if (!rbEl.disabled) onRealbauClick(rbEl); return; }
     const range = e.target.closest('[data-range]');
@@ -2161,7 +2320,7 @@
     }
     if (act === 'reset') {
       if (!confirm('Alle ReSi-Helfer-Einstellungen, Wachen-Notizen und den Tageszähler löschen?')) return;
-      [SETTINGS_KEY, NOTES_KEY, DAILY_KEY, TX_KEY, RB_KEY, RBN_KEY, RBO_KEY, RBP_KEY].forEach(k => localStorage.removeItem(k));
+      [SETTINGS_KEY, NOTES_KEY, DAILY_KEY, TX_KEY, RB_KEY, RBN_KEY, RBO_KEY, RBP_KEY, UTIL_KEY, SLOT_KEY].forEach(k => localStorage.removeItem(k));
       location.reload();
       return;
     }
@@ -2241,6 +2400,10 @@
       #rh-mbox .rh-id { font-size:11px; color:#adb5bd; background:rgba(255,255,255,.08); border-radius:999px; padding:1px 8px; font-variant-numeric:tabular-nums; }
       #rh-mbox .rh-state { font-size:11px; font-weight:700; letter-spacing:.05em; text-transform:uppercase; color:var(--state); white-space:nowrap; }
       #rh-mbox .rh-caret { color:#868e96; transition:transform .15s; }
+      #rh-mbox .rh-faxbtn { display:grid; place-items:center; width:24px; height:24px; padding:0; border:2px solid #b1b1b1; border-radius:100px;
+        background:transparent; color:#b1b1b1; cursor:pointer; }
+      #rh-mbox .rh-faxbtn:hover { border-color:#fff; color:#fff; }
+      #rh-mbox .rh-faxbtn svg { width:12px; height:12px; }
       #rh-mbox.rh-collapsed .rh-caret { transform:rotate(-90deg); }
       #rh-mbox.rh-collapsed .rh-body { display:none; }
       #rh-mbox .rh-body { padding:0 12px 10px; }
@@ -2471,6 +2634,7 @@
           <span class="rh-title">${missionType.name}</span>
           <span class="rh-id">#${missionType.id}</span>
           <span class="rh-state">${stateText}</span>
+          ${settings.alarmFax ? '<button type="button" class="rh-faxbtn" data-rh-fax title="Alarmfax anzeigen"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 9V3h10v6"/><rect x="3" y="9" width="18" height="9" rx="2"/><path d="M7 14h10v7H7z"/></svg></button>' : ''}
           <span class="rh-caret">▾</span>
         </div>
         <div class="rh-body">
@@ -2494,6 +2658,7 @@
         </div>`;
     }
     box.addEventListener('click', e => {
+      if (e.target.closest('[data-rh-fax]')) { showFax(); return; }
       if (!e.target.closest('.rh-top')) return;
       settings.missionBoxCollapsed = !settings.missionBoxCollapsed;
       saveSettings();
@@ -2508,7 +2673,6 @@
 
     // Aufbau einmalig, danach nur Zustände aktualisieren (sonst bricht das Ziehen am Regler ab)
     listbar.innerHTML = `
-      <span class="rh-tgl" data-k="listOnlyFree" title="Nur Fahrzeuge in Status 1 oder 2 zeigen">Nur freie (S1/S2)</span>
       <span class="rh-tgl" data-k="listOnlyNeeded" title="Nur Fahrzeuge zeigen, die eine noch fehlende Anforderung erfüllen">Nur benötigte</span>
       <label class="rh-dist" title="Nur Fahrzeuge in diesem Umkreis zeigen (ganz links = alle)">Umkreis
         <input type="range" min="0" max="30" step="1"><b></b></label>
@@ -2570,7 +2734,6 @@
         const status = +(el.querySelector('.vehicle-status')?.className.match(/\bs(\d+)\b/)?.[1] || 0);
         let hide = false;
         if (settings.listBar && !el.classList.contains('mission-vehicle-selected')) { // ausgewählte nie ausblenden
-          if (settings.listOnlyFree && status !== 1 && status !== 2) hide = true;
           const km = vehicleKm(el);
           if (settings.listMaxKm > 0 && km > settings.listMaxKm) hide = true;
           if (settings.listOnlyNeeded) {
@@ -2670,6 +2833,143 @@
       return true;
     }
 
+    // ---------- Alarmfax: Einsatz als Faxblatt zum Ansehen oder Drucken ----------
+    let faxBuildings = null;
+    const faxAbbr = c => categories?.[c]?.readableShortName || String(c).toUpperCase();
+    const faxNorm = t => String(t || '').replace(/s+/g, ' ').trim().toLowerCase();
+    const FAX_CSS = `
+      .rh-fax-sheet { width:100%; max-width:660px; margin:0 auto; background:#fbfaf4; color:#111; padding:26px 30px 30px;
+        font:13.5px/1.45 "Courier New", Courier, monospace; box-shadow:0 12px 40px rgba(0,0,0,.5); border-radius:2px; box-sizing:border-box;
+        background-image:repeating-linear-gradient(0deg, rgba(0,0,0,.018) 0 1px, transparent 1px 3px); }
+      .rh-fax-sheet * { box-sizing:border-box; color:#111 !important; background:transparent; }
+      .rh-fax-top { display:flex; justify-content:space-between; font-size:11px; letter-spacing:.04em; border-bottom:1px solid #111; padding-bottom:6px; }
+      .rh-fax-title { margin:14px 0 4px; font:900 30px/1 Arial, sans-serif; letter-spacing:.32em; }
+      .rh-fax-kw { margin:10px 0 2px; padding:8px 10px; border:3px solid #111; font:900 21px/1.2 Arial, sans-serif; text-transform:uppercase; }
+      .rh-fax-grid { display:grid; grid-template-columns:150px 1fr; gap:3px 12px; margin:12px 0; }
+      .rh-fax-grid dt { font-weight:700; text-transform:uppercase; font-size:11.5px; padding-top:2px; }
+      .rh-fax-grid dd { margin:0; }
+      .rh-fax-h { margin:16px 0 6px; font-weight:700; text-transform:uppercase; letter-spacing:.12em; border-top:2px dashed #111; padding-top:8px; }
+      .rh-fax-call { white-space:pre-wrap; font-style:italic; }
+      .rh-fax-tbl { width:100%; border-collapse:collapse; }
+      .rh-fax-tbl th { text-align:left; font-size:11px; text-transform:uppercase; border-bottom:1px solid #111; padding:3px 4px; }
+      .rh-fax-tbl td { padding:3px 4px; border-bottom:1px dotted #999; vertical-align:top; }
+      .rh-fax-tbl td.rh-fax-st { white-space:nowrap; font-size:12px; }
+      .rh-fax-tbl tr.rh-fax-grp td { font-weight:700; border-bottom:0; padding-top:8px; }
+      .rh-fax-miss { font-weight:700; text-decoration:underline; }
+      .rh-fax-foot { margin-top:20px; font-size:10.5px; display:flex; justify-content:space-between; border-top:1px solid #111; padding-top:5px; }
+    `;
+    async function faxData() {
+      if (!faxBuildings) {
+        try { faxBuildings = new Map((await fetch('/api/userBuildings').then(r => r.json())).map(b => [String(b.userBuildingID), b.userBuildingName])); }
+        catch (e) { faxBuildings = new Map(); }
+      }
+      // immer den aktuellen Stand holen (die Liste im Fenster wird nur verzögert aufgefrischt)
+      try { ownVehicles = new Map((await fetch('/api/userVehicles').then(r => r.json())).map(v => [String(v.userVehicleID), v])); }
+      catch (e) { /* dann der letzte Stand */ }
+      const units = [];
+      for (const [id, v] of ownVehicles) {
+        if (String(v.userMissionID) !== missionId) continue;
+        units.push({ id, name: v.userVehicleName, b: v.userBuildingID, cats: catsOfType(v.vehicleID), st: `S${v.fms}` });
+      }
+      document.querySelectorAll('#mission-vehicle-group-by-vehicle .mission-vehicle.mission-vehicle-selected').forEach(el => {
+        const id = el.getAttribute('uservehicleid');
+        if (units.some(u => u.id === id)) return;
+        const v = ownVehicles.get(String(id));
+        units.push({ id, name: v?.userVehicleName || el.textContent.trim().split('\n')[0], b: v?.userBuildingID,
+          cats: catsOfVehicle(id, el.getAttribute('vehiclecategory')), st: 'neu' });
+      });
+      return {
+        kw: missionType?.name || '',
+        title: document.getElementById('missionName')?.textContent.trim() || '',
+        addr: document.querySelector('.show-mission-position')?.textContent.replace(/\s+/g, ' ').trim() || '',
+        call: [...document.querySelectorAll('.call-text')].map(c => c.textContent.trim()).filter(Boolean).join('\n'),
+        patients: document.getElementById('patientCountHeader')?.closest('a')?.style.display === 'none' ? ''
+          : document.getElementById('patientCountHeader')?.textContent.trim() || '',
+        reqs: missionType ? computeCoverage() : [],
+        lage: gameMissingText(),
+        units,
+      };
+    }
+    function faxHtml(d) {
+      const now = new Date();
+      const ts = now.toLocaleDateString('de-DE') + ' ' + now.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
+      const ST = { S1: 'S1 frei Funk', S2: 'S2 Wache', S3: 'S3 Anfahrt', S4: 'S4 Einsatzort', S7: 'S7 Transport', S8: 'S8 Zielort', neu: 'wird alarmiert' };
+      const groups = new Map();
+      d.units.slice().sort((a, b) => callCmp(a.name, b.name)).forEach(u => {
+        const g = faxBuildings.get(String(u.b)) || 'Weitere Einheiten';
+        if (!groups.has(g)) groups.set(g, []);
+        groups.get(g).push(u);
+      });
+      const reqText = d.reqs.map(r => `<span class="${r.missing ? 'rh-fax-miss' : ''}">${r.count}× ${esc(faxAbbr(r.cat))}</span>`).join(', ');
+      return `
+        <div class="rh-fax-sheet">
+          <div class="rh-fax-top"><span>LEITSTELLE · FAX</span><span>${esc(ts)}</span><span>Seite 1/1</span></div>
+          <div class="rh-fax-title">ALARMFAX</div>
+          <div class="rh-fax-kw">${esc(d.kw)}</div>
+          <dl class="rh-fax-grid">
+            ${d.title && faxNorm(d.title) !== faxNorm(d.kw) ? `<dt>Bezeichnung</dt><dd>${esc(d.title)}</dd>` : ''}
+            <dt>Einsatznummer</dt><dd>${esc(missionId)}</dd>
+            <dt>Einsatzort</dt><dd><b>${esc(d.addr) || '–'}</b></dd>
+            ${d.patients ? `<dt>Patienten</dt><dd>${esc(d.patients)}</dd>` : ''}
+            <dt>Mindestens</dt><dd>${reqText || '–'}</dd>
+            ${d.lage ? `<dt>Lagemeldung</dt><dd class="rh-fax-miss">${esc(d.lage)}</dd>` : ''}
+          </dl>
+          ${d.call ? `<div class="rh-fax-h">Meldung</div><div class="rh-fax-call">„${esc(d.call)}“</div>` : ''}
+          <div class="rh-fax-h">Alarmierte Einheiten (${d.units.length})</div>
+          ${d.units.length ? `<table class="rh-fax-tbl">
+            <tr><th>Funkrufname</th><th>Typ</th><th>Status</th></tr>
+            ${[...groups].map(([g, us]) => `<tr class="rh-fax-grp"><td colspan="3">${esc(g)}</td></tr>
+              ${us.map(u => `<tr><td>${esc(u.name)}</td><td>${esc(u.cats.map(faxAbbr).slice(0, 2).join(' / '))}</td><td class="rh-fax-st">${ST[u.st] || u.st}</td></tr>`).join('')}`).join('')}
+          </table>` : '<div>Noch keine eigenen Einheiten alarmiert.</div>'}
+          <div class="rh-fax-foot"><span>Erstellt mit ReSi-Helfer</span><span>Ende der Nachricht</span></div>
+        </div>`;
+    }
+    async function showFax() {
+      document.getElementById('rh-fax')?.remove();
+      const d = await faxData();
+      const wrap = document.createElement('div');
+      wrap.id = 'rh-fax';
+      wrap.innerHTML = `<style>
+          #rh-fax { position:fixed; inset:0; z-index:100000; background:rgba(15,17,21,.72); overflow:auto; padding:24px 16px 40px; }
+          #rh-fax .rh-fax-bar { display:flex; gap:8px; justify-content:center; margin:0 auto 14px; max-width:660px; }
+          #rh-fax .rh-fax-bar button { border:2px solid #b1b1b1; background:#282c35; color:#fff; border-radius:100px; padding:5px 16px;
+            font:700 12px Arial, sans-serif; cursor:pointer; }
+          #rh-fax .rh-fax-bar button:hover { border-color:#28a745; }
+          #rh-fax .rh-fax-bar button.rh-x:hover { border-color:#DB1111; }
+          #rh-fax .rh-fax-sheet { animation:rh-fax-in .45s ease-out; }
+          @keyframes rh-fax-in { from { clip-path:inset(0 0 100% 0); transform:translateY(-14px); } to { clip-path:inset(0 0 0 0); } }
+          ${FAX_CSS}
+        </style>
+        <div class="rh-fax-bar">
+          <button type="button" data-fax="print">Drucken</button>
+          <button type="button" data-fax="refresh">Aktualisieren</button>
+          <button type="button" class="rh-x" data-fax="close">Schließen (Esc)</button>
+        </div>
+        ${faxHtml(d)}`;
+      document.body.appendChild(wrap);
+      wrap.addEventListener('click', e => {
+        const act = e.target.closest('[data-fax]')?.dataset.fax;
+        if (act === 'close' || e.target === wrap) wrap.remove();
+        else if (act === 'refresh') showFax();
+        else if (act === 'print') printFax(wrap.querySelector('.rh-fax-sheet').outerHTML);
+      });
+    }
+    // Drucken über ein unsichtbares Fenster, damit nur das Blatt gedruckt wird
+    function printFax(sheet) {
+      const f = document.createElement('iframe');
+      f.style.cssText = 'position:fixed;width:0;height:0;border:0;right:0;bottom:0;';
+      document.body.appendChild(f);
+      f.contentDocument.open();
+      f.contentDocument.write(`<!doctype html><html><head><meta charset="utf-8"><title>Alarmfax ${esc(missionId)}</title>
+        <style>${FAX_CSS} @page { margin:12mm; } body { margin:0; } .rh-fax-sheet { box-shadow:none; max-width:none; background:#fff; }</style>
+        </head><body>${sheet}</body></html>`);
+      f.contentDocument.close();
+      setTimeout(() => { f.contentWindow.focus(); f.contentWindow.print(); setTimeout(() => f.remove(), 1000); }, 200);
+    }
+    document.addEventListener('keydown', e => {
+      if (e.key === 'Escape' && document.getElementById('rh-fax')) { document.getElementById('rh-fax').remove(); e.stopPropagation(); }
+    }, true);
+
     // gibt true zurück, wenn das Kürzel zu einer Aktion gehört
     function handleCombo(combo, typing) {
       if (!settings.hotkeys || !combo) return false;
@@ -2677,6 +2977,7 @@
       if (settings.keys.prevMission === combo) return gotoMission(-1);
       if (settings.keys.nextMission === combo) return gotoMission(1);
       if (settings.keys.alarmNext === combo) { alarmAndNext(); return true; }
+      if (settings.keys.fax === combo && settings.alarmFax) { showFax(); return true; }
       const action = Object.keys(MISSION_BUTTONS).find(a => settings.keys[a] === combo);
       if (!action) return false;
       const btn = document.querySelector(MISSION_BUTTONS[action]);
@@ -2747,6 +3048,137 @@
       Object.assign(settings, JSON.parse(e.newValue || '{}'));
       settings.keys = Object.assign({}, DEFAULTS.keys, settings.keys || {});
     });
+  }
+
+  // =====================================================================
+  // FAHRZEUG-SHOP: Kauf-Assistent – was laut Realbau-Soll fehlt, und welcher Funkrufname als Nächstes dran ist
+  // =====================================================================
+  function runVehicleShopFrame() {
+    if (!settings.buyAssist) return;
+    const header = document.querySelector('.detail-header');
+    const buildingId = document.querySelector('.detail-title[userdepartmentid]')?.getAttribute('userdepartmentid')
+      || location.pathname.match(/vehicleShop\/(\d+)/)?.[1];
+    if (!header || !buildingId) return;
+
+    const style = document.createElement('style');
+    style.textContent = `
+      .rh-ka-sum { margin:10px 0 14px; }
+      .rh-ka-sum .card-headline { display:flex; align-items:center; gap:8px; }
+      .rh-ka-sum .rh-ka-total { margin-left:auto; font-weight:400; font-size:12.5px; opacity:.9; }
+      .rh-ka-chips { display:flex; flex-wrap:wrap; gap:6px; }
+      .rh-ka-chip { display:inline-flex; align-items:center; gap:6px; padding:3px 10px; border-radius:100px; border:2px solid #DB1111;
+        background:transparent; color:#fff; font:700 12px Arial, sans-serif; cursor:pointer; }
+      .rh-ka-chip:hover { background:rgba(219,17,17,.18); }
+      .rh-ka-chip small { font-weight:400; color:#b1b1b1; }
+      .rh-ka-done { color:#28a745; font-size:12.5px; font-weight:700; }
+      .rh-ka-hint { color:#b1b1b1; font-size:12px; margin-top:8px; }
+      .rh-ka-hint a { color:#fff; cursor:pointer; text-decoration:underline; }
+      .element-card.rh-ka-miss { box-shadow:0 0 0 2px #DB1111; }
+      .element-card.rh-ka-ok { box-shadow:0 0 0 2px #28a745; }
+      .element-card.rh-ka-flash { animation:rh-ka-flash 1.2s ease 2; }
+      @keyframes rh-ka-flash { 50% { box-shadow:0 0 0 5px #DB1111; } }
+      .rh-ka { margin-top:8px; padding:6px 8px; border-radius:6px; background:#21242b; font-size:12px; line-height:1.5; }
+      .rh-ka-row { display:flex; align-items:center; gap:6px; flex-wrap:wrap; }
+      .rh-ka-badge { padding:0 8px; border-radius:100px; font-weight:700; font-size:11px; color:#fff; }
+      .rh-ka-badge.rh-miss { background:#DB1111; }
+      .rh-ka-badge.rh-ok { background:#28a745; }
+      .rh-ka-call { font-weight:700; }
+      .rh-ka-copy { display:inline-flex; align-items:center; justify-content:center; width:22px; height:22px; padding:0; border:0;
+        border-radius:100px; background:transparent; color:#b1b1b1; cursor:pointer; font-size:11px; }
+      .rh-ka-copy:hover { color:#fff; background:rgba(255,255,255,.1); }
+      .rh-ka-copy.rh-done { color:#28a745; font-weight:700; }
+      .rh-ka-copy svg { width:11px; height:11px; }
+    `;
+    document.head.appendChild(style);
+
+    const sum = document.createElement('div');
+    sum.className = 'card rh-ka-sum';
+    header.after(sum);
+    const nf = n => Number(n).toLocaleString('de-DE');
+    let vehicles = [];
+
+    const copyBtn = text => `<button type="button" class="rh-ka-copy" data-copy="${esc(text)}" title="Funkrufnamen kopieren">${faIcon('copy')}</button>`;
+
+    function render() {
+      const soll = readJSON(RB_KEY, {})[buildingId] || {};
+      const names = readJSON(RBN_KEY, {})[buildingId] || {};
+      const ist = new Map();
+      vehicles.forEach(v => ist.set(v.vehicleID, (ist.get(v.vehicleID) || 0) + 1));
+      const existing = new Set(vehicles.map(v => normCall(v.userVehicleName)));
+      const missing = [];
+      document.querySelectorAll('.element-card[vehicleid]').forEach(card => {
+        const id = +card.getAttribute('vehicleid');
+        const s = +soll[id] || 0, i = ist.get(id) || 0, miss = Math.max(0, s - i);
+        card.classList.toggle('rh-ka-miss', miss > 0);
+        card.classList.toggle('rh-ka-ok', s > 0 && !miss);
+        let box = card.querySelector('.rh-ka');
+        if (!s) { box?.remove(); return; }
+        if (!box) {
+          box = document.createElement('div');
+          box.className = 'rh-ka';
+          card.querySelector('.element-card-description')?.appendChild(box);
+        }
+        // noch nicht vergebene Funkrufnamen in der geplanten Reihenfolge
+        const open = (names[id] || []).slice(0, s).filter(n => n && !existing.has(normCall(n)));
+        const name = card.querySelector('.element-card-description-name')?.textContent.trim() || `Typ ${id}`;
+        const price = +(card.querySelector('[currency="muenzen"]')?.getAttribute('amount') || '').replace(/\D/g, '') || 0;
+        if (miss) missing.push({ id, name, miss, price, next: open[0] || '' });
+        box.innerHTML = `
+          <div class="rh-ka-row">
+            <span class="rh-ka-badge ${miss ? 'rh-miss' : 'rh-ok'}">${miss ? `fehlt ${miss}` : 'vollständig'}</span>
+            <span>Soll ${s} · vorhanden ${i}</span>
+          </div>
+          ${miss && open.length ? `<div class="rh-ka-row">Nächster Funkrufname: <span class="rh-ka-call">${esc(open[0])}</span>${copyBtn(open[0])}
+            ${miss > 1 && open.length > 1 ? `<small style="color:#b1b1b1">danach ${open.slice(1, miss).map(esc).join(', ')}</small>` : ''}</div>` : ''}`;
+        renderFa(box);
+      });
+      const total = missing.reduce((t, m) => t + m.miss * m.price, 0);
+      const hasSoll = Object.values(soll).some(n => +n > 0);
+      sum.innerHTML = `
+        <div class="card-headline card-headline-danger">
+          <span>Kauf-Assistent · Realbau</span>
+          ${missing.length ? `<span class="rh-ka-total">${missing.reduce((t, m) => t + m.miss, 0)} fehlen · ${nf(total)} Münzen</span>` : ''}
+        </div>
+        <div class="card-body">
+          ${!hasSoll ? `<div class="rh-ka-hint">Für diese Wache ist noch kein Soll eingetragen. <a data-rh-open>Im Realbau eintragen</a></div>`
+            : missing.length ? `<div class="rh-ka-chips">${missing.map(m => `
+                <button type="button" class="rh-ka-chip" data-goto="${m.id}" title="Zum Fahrzeug springen">${m.miss}× ${esc(m.name)}${m.next ? ` <small>${esc(m.next)}</small>` : ''}</button>`).join('')}</div>
+              <div class="rh-ka-hint">Klick springt zum Fahrzeug. Nach dem Kauf den Funkrufnamen per ${faIcon('copy')} kopieren und beim Fahrzeug eintragen.</div>`
+            : '<div class="rh-ka-done">✓ Alles laut Soll vorhanden.</div>'}
+        </div>`;
+      renderFa(sum);
+    }
+
+    async function load() {
+      try {
+        vehicles = (await fetch('/api/userVehicles').then(r => r.json())).filter(v => String(v.userBuildingID) === String(buildingId));
+      } catch (e) { /* dann ohne Ist */ }
+      render();
+    }
+
+    document.addEventListener('click', async e => {
+      const copy = e.target.closest('.rh-ka-copy');
+      if (copy) {
+        e.stopPropagation();
+        const ok = await copyToClipboard(copy.dataset.copy);
+        copy.innerHTML = ok ? '✓' : '✗';
+        copy.classList.toggle('rh-done', ok);
+        setTimeout(() => { copy.innerHTML = faIcon('copy'); copy.classList.remove('rh-done'); renderFa(copy); }, 1400);
+        return;
+      }
+      const go = e.target.closest('.rh-ka-chip');
+      if (go) {
+        const card = document.querySelector(`.element-card[vehicleid="${go.dataset.goto}"]`);
+        card?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        card?.classList.remove('rh-ka-flash'); void card?.offsetWidth; card?.classList.add('rh-ka-flash');
+        return;
+      }
+      if (e.target.closest('[data-rh-open]')) { try { window.top.__rhOpenRealbau?.(buildingId); } catch (err) { /* eigener Tab */ } return; }
+      // nach einem Kauf den Bestand neu laden
+      if (e.target.closest('.vehicle-buy')) [2500, 6000].forEach(t => setTimeout(load, t));
+    }, true);
+    window.addEventListener('storage', e => { if (e.key === RB_KEY || e.key === RBN_KEY) render(); });
+    load();
   }
 
   // =====================================================================
@@ -2944,7 +3376,9 @@
       const done = rows.reduce((t, r) => t + Math.min(r.s, r.i), 0);
       const cost = rows.reduce((t, r) => t + r.missing * r.coins, 0);
       const missingSum = rows.reduce((t, r) => t + r.missing, 0);
-      const exp = expansion(building?.level || 1, vehicles.length + missingSum, bType?.maxLevel);
+      const cap = readCapacity(document.body);
+      if (building) learnSlotBase(building.buildingType, building.level, cap);
+      const exp = expansion(building?.level || 1, vehicles.length + missingSum, bType?.maxLevel, slotBase(building?.buildingType));
 
       head.innerHTML = `<span>Realbau – Soll/Ist</span>${sollSum ? `<span class="rh-rbd-prog">${done} / ${sollSum}</span>
         <span class="rh-rbd-bar"><i style="width:${Math.round(done / sollSum * 100)}%"></i></span>` : '<span class="rh-rbd-prog"></span>'}
