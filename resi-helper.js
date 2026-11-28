@@ -2995,6 +2995,36 @@
       if (cats.length && cats.every(c => /rtw|ktw|nef|na|rth/i.test(c))) return ['R', 'RD'];
       return ['T', 'THL'];
     }
+    // Anrufer aus dem Notruf erkennen – das Spiel nennt den Namen auf viele Arten:
+    // "Ich bin Frau Kraemer", "Ich heiße Fiona Tesch", "Schoch mein Name", "Leopold Hallmann ist mein Name",
+    // "Mein Name? Selbstverständlich! Matilda Goebel.", "der ist Valeria Hermes", oder einfach "Frau Sandmann." als Satz
+    function faxCaller(raw) {
+      if (/^\s*BMA\b/.test(raw || '')) return 'Brandmeldeanlage'; // automatische Meldung, kein Anrufer
+      const t = String(raw || '').replace(/\*[^*]*\*/g, ' ').replace(/(^|\s)(?:ähm|äh|öhm)\.*(?=\s|$)/gi, ' ').replace(/\s+/g, ' ').trim();
+      const N = '[A-ZÄÖÜ][a-zäöüß]+(?:-[A-ZÄÖÜ][a-zäöüß]+)?';
+      const PERSON = `(?:(?:Frau|Herr)\\s+${N}(?:\\s${N})?|${N}(?:\\s${N})?)`;
+      const STOP = /^(?:Guten|Tag|Hallo|Hilfe|Feuer|Polizei|Notruf|Bitte|Schnell|Achtung|Moin|Servus|Grüß|Gott|Danke|Ja|Nein|Oh|Mein|Ich|Hier|Das|Der|Die|Es|Wie|Was|Wo|Kommen|Sie|Herr|Wachtmeister|Selbstverständlich|Klar|Natürlich|Genau|Achso|Bad|Straße|Feuerwehr|Rettungsdienst|Unfall|Hey|Hi|Hallöchen|Mist|Scheiße|Verdammt|Gott)$/;
+      const ok = n => n && !n.split(/\s+/).filter(w => !/^(?:Frau|Herr)$/.test(w)).some(w => STOP.test(w)) ? n : '';
+      const tries = [
+        new RegExp(`(?:[Mm]ein [Nn]ame ist|[Ii]ch hei(?:ß|ss)e|[Ii]ch bin|[Hh]ier (?:ist|spricht)|[Dd]er (?:ist|lautet))\\s+((?:Frau|Herr)\\s+${N}(?:\\s${N})?)`),
+        new RegExp(`(?:[Mm]ein [Nn]ame ist|[Ii]ch hei(?:ß|ss)e|[Hh]ier spricht|[Dd]er (?:ist|lautet))\\s+(${N}(?:\\s${N})?)`),
+        new RegExp(`(${PERSON})\\s+(?:ist\\s+)?mein [Nn]ame`),
+        new RegExp(`[Ii]ch bin (?:der|die)\\s+(?:${N}\\s)?(${N})\\b`),
+        new RegExp(`[Ii]ch bin\\s+(${N}\\s${N})\\b`),
+      ];
+      for (const re of tries) { const n = ok(t.match(re)?.[1]); if (n) return n; }
+      // "Mein Name? Selbstverständlich! Matilda Goebel." – erster Satz danach, der nur aus einem Namen besteht
+      // sonst irgendein Satz, der nur ein Name ist ("Frau Sandmann.", "Lasse Kayser.")
+      const sentences = t.split(/(?<=[.!?])\s+/).map(s => s.replace(/[.!?]+$/, '').trim());
+      const iName = sentences.findIndex(s => /[Mm]ein [Nn]ame$/.test(s));
+      const pool = iName >= 0 ? sentences.slice(iName + 1, iName + 4) : sentences;
+      for (const s of pool) {
+        const m = s.match(new RegExp(`^(?:Ja,\\s*)?((?:Frau|Herr)\\s+${N}(?:\\s${N})?|${N}\\s${N})$`));
+        const n = ok(m?.[1]);
+        if (n) return n;
+      }
+      return '';
+    }
     async function faxData() {
       // immer den aktuellen Stand holen (die Liste im Fenster wird nur verzögert aufgefrischt)
       try { ownVehicles = new Map((await fetch('/api/userVehicles').then(r => r.json())).map(v => [String(v.userVehicleID), v])); }
@@ -3008,12 +3038,7 @@
         if (v && !units.includes(v.userVehicleName)) units.push(v.userVehicleName);
       });
       const call = [...document.querySelectorAll('.call-text')].map(c => c.textContent.trim()).filter(Boolean).join(' ');
-      // Anrufer, falls er sich vorstellt ("Mein Name ist …", "Hier spricht …", "Ich bin der … Samuel")
-      const NAME = '[A-ZÄÖÜ][a-zäöüß-]+';
-      const INTRO = '(?:[Mm]ein [Nn]ame ist|[Hh]ier (?:ist|spricht)|[Ii]ch hei(?:ß|ss)e|[Ii]ch bin)';
-      const caller = call.match(new RegExp(`${INTRO}\\s+((?:Frau|Herr)\\s+${NAME}(?:\\s${NAME})?)`))?.[1]
-        || call.match(new RegExp(`(?:[Mm]ein [Nn]ame ist|[Hh]ier (?:ist|spricht)|[Ii]ch hei(?:ß|ss)e)\\s+(${NAME}(?:\\s${NAME})?)`))?.[1]
-        || call.match(new RegExp(`[Ii]ch bin (?:der|die)\\s+(?:${NAME}\\s)?(${NAME})\\b`))?.[1] || '';
+      const caller = faxCaller(call);
       const addr = (document.querySelector('.show-mission-position')?.textContent || live?.address || '').replace(/\s+/g, ' ').trim();
       const am = addr.match(/^(.*?)\s*(\d{5})\s+(.+)$/);
       const streetPart = (am ? am[1] : addr.replace(/\s+[A-ZÄÖÜ][\wäöüß-]+(?:\s[A-ZÄÖÜ][\wäöüß-]+)*$/, '')).trim();
