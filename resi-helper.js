@@ -28,7 +28,6 @@
     callSound: true,
     callDesktop: false,
     countdown: true,
-    missionColors: true,
     volume: 0.4,
     missionBox: true,        // Infobox "benötigte Fahrzeuge" im Einsatzfenster
     listOnlyNeeded: false,   // Fahrzeugliste: nur Fahrzeuge, die noch fehlen
@@ -287,12 +286,6 @@
       font-weight:bold; background:rgba(0,0,0,.35); color:#fff; vertical-align:middle; }
     .rh-cd.rh-cd-soon { background:#2e9e44; }
 
-    .mission-list-mission[data-rh-cat] { border-left:4px solid transparent; }
-    .mission-list-mission[data-rh-cat="brand"]   { border-left-color:#e03131; }
-    .mission-list-mission[data-rh-cat="thl"]     { border-left-color:#1c7ed6; }
-    .mission-list-mission[data-rh-cat="rd"]      { border-left-color:#f08c00; }
-    .mission-list-mission[data-rh-cat="polizei"] { border-left-color:#2f9e44; }
-    body.rh-no-colors .mission-list-mission[data-rh-cat] { border-left-color:transparent; }
 
     #radio-container-s5 .radio-vehicle-message { animation: rh-pulse 1s ease-in-out infinite; }
     @keyframes rh-pulse { 50% { box-shadow: 0 0 0 3px #b02ad1; } }
@@ -492,12 +485,6 @@
   // 3) Einsätze: Countdown + Farbe nach Einsatzart
   // =====================================================================
   // Reihenfolge zählt: der erste Treffer gewinnt
-  const CATEGORIES = [
-    ['brand',   /brand|brenn|feuer|bma|rauch|qualm|flamm|explosion|glut|schwel/i],
-    ['thl',     /umgestürzt|baum|eingeklemmt|verkehrsunfall|unfall|öl|wasser|tier|unwetter|sturm|maschine|lkw|pkw|türöffnung|rohrbruch|keller|gas|aufzug|bergung/i],
-    ['polizei', /diebstahl|einbruch|schlägerei|ruhestörung|randal|überfall|bedrohung|polizei|verdächtig|ladendieb|vandal|demonstr|streit/i],
-    ['rd',      /verletz|person|patient|\bsturz|\bgestürzt|bewusstlos|notfall|herz|atem|kollaps|geburt|krampf|blutung|unwohl|schlaganfall|vergiftung|rettungsdienst/i],
-  ];
   function missionName(mission) {
     const live = window.ControlCenter?.missions?.[mission.getAttribute('usermissionid')];
     if (live?.missionName) return live.missionName;
@@ -507,13 +494,6 @@
     return [...el.childNodes].filter(n => n.nodeType === Node.TEXT_NODE).map(n => n.textContent).join('').trim();
   }
 
-  function categorize(mission) {
-    const name = missionName(mission);
-    const img = mission.querySelector('img')?.getAttribute('src') || '';
-    for (const [cat, re] of CATEGORIES) if (re.test(name)) return cat;
-    if (/fire/i.test(img)) return 'brand'; // Brand-Symbol, auch wenn der Name nichts verrät
-    return 'thl';
-  }
 
   const missionContainers = ['missions-container-own', 'missions-container-shared']
     .map(id => document.getElementById(id)).filter(Boolean);
@@ -548,12 +528,8 @@
   }
 
   function decorateMissions() {
-    document.body.classList.toggle('rh-no-colors', !settings.missionColors);
     for (const c of missionContainers) {
       for (const m of c.querySelectorAll('.mission-list-mission')) {
-        // neu einordnen, sobald sich Name/Symbol ändern (neue Einsätze bekommen den Namen oft erst später)
-        const key = missionName(m) + '|' + (m.querySelector('img')?.getAttribute('src') || '');
-        if (m.dataset.rhKey !== key) { m.dataset.rhKey = key; m.dataset.rhCat = categorize(m); }
         const nameEl = m.querySelector('.mission-list-name');
         if (nameEl && !nameEl.querySelector('.rh-cd')) {
           const cd = document.createElement('span');
@@ -762,7 +738,6 @@
     ['Leitstelle', [
       ['statusbar',     'Fahrzeug-Statusleiste', 'Zähler S1–S8 über den Wachen, Klick filtert'],
       ['countdown',     'Einsatz-Countdown',     'Restzeit neben laufenden Einsätzen'],
-      ['missionColors', 'Einsatzfarben',         'Rand nach Art: Brand, THL, RD, Polizei'],
       ['missionInfo',   'Einsatzinfos',          'Vergütung in der Einsatzliste'],
       ['missionSortBar','Einsatzliste sortieren', 'Unalarmierte zuerst, Restzeit, Vergütung oder Entfernung'],
       ['sharedMine',    'Eigene Fahrzeuge bei Freigaben', 'Zeigt, wie viele deiner Fahrzeuge bei einer Freigabe sind'],
@@ -803,9 +778,6 @@
       position:relative; transition:opacity .15s; }
     #rh-navbtn:hover { opacity:.8; }
     #rh-navbtn:hover, #rh-navbtn.rh-open { opacity:1; color:#28a745; }
-    #rh-navbtn .rh-dot { position:absolute; top:-3px; right:-4px; width:8px; height:8px; border-radius:50%;
-      background:#b02ad1; box-shadow:0 0 0 2px #21242b; display:none; }
-    #rh-navbtn.rh-s5 .rh-dot { display:block; }
 
     #rh-menu { position:fixed; z-index:100000; width:310px; background:#282c35; border:1px solid rgba(255,255,255,.14);
       border-radius:12px; box-shadow:0 14px 40px rgba(0,0,0,.55); color:#fff; font-size:13px; overflow:hidden;
@@ -827,7 +799,6 @@
     #rh-menu .rh-m-links span { color:#28a745; }
     /* ---- Rettungssimulator-Design ---- */
     #rh-navbtn:hover, #rh-navbtn.rh-open { color:#fff; }
-    #rh-navbtn .rh-dot { box-shadow:0 0 0 2px #21242b; }
     #rh-menu { background:#282c35; border:0; border-radius:15px; box-shadow:0 3px 3px rgba(0,0,0,.13), 0 12px 34px rgba(0,0,0,.45); font-family:"Segoe UI", sans-serif; }
     #rh-menu .rh-m-head { background:#DB1111; border-bottom:0; padding:12px 14px; }
     #rh-menu .rh-m-logo { background:rgba(0,0,0,.22); color:#fff; border-radius:100px; }
@@ -841,7 +812,6 @@
     #rh-menu .rh-m-links button { flex:1 1 calc(50% - 6px); }
 
     /* ---- Update-Hinweis ---- */
-    #rh-navbtn .rh-dot { right:auto; left:-4px; }  /* Sprechwunsch-Punkt links, Update-Zeichen rechts */
     #rh-navbtn .rh-upd-badge { display:none; position:absolute; top:-7px; right:-14px; background:#28a745; color:#fff;
       border-radius:20px; padding:.9px 4.5px; font:700 9px/1.25 Arial, sans-serif; }
     #rh-navbtn.rh-upd .rh-upd-badge { display:block; }
@@ -880,15 +850,11 @@
   const navBtn = document.createElement('div');
   navBtn.id = 'rh-navbtn';
   navBtn.title = 'ReSi-Helfer';
-  navBtn.innerHTML = faIcon('sliders-h') + '<span class="rh-dot"></span><span class="rh-upd-badge">neu</span>';
+  navBtn.innerHTML = faIcon('sliders-h') + '<span class="rh-upd-badge">neu</span>';
   renderFa(navBtn);
   const headerRight = document.querySelector('header .right');
   headerRight?.insertBefore(navBtn, headerRight.firstChild);
 
-  // Punkt am Symbol, solange ein Sprechwunsch offen ist
-  const updateNavDot = () => navBtn.classList.toggle('rh-s5', knownS5.size > 0);
-  observe(s5Container, updateNavDot);
-  updateNavDot();
 
   function applySettings() {
     renderStatusbar();
@@ -1307,7 +1273,6 @@
   const MOD_ICONS = {
     statusbar:     '<path d="M4 20V11M10 20V5M16 20v-6M2 20h20"/>',
     countdown:     '<circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2.5M9 2h6"/>',
-    missionColors: '<circle cx="7" cy="12" r="3"/><circle cx="17" cy="6.5" r="3"/><circle cx="17" cy="17.5" r="3"/>',
     missionInfo:   '<circle cx="12" cy="12" r="8.5"/><path d="M14.5 9.5c-.5-1-1.4-1.5-2.5-1.5-1.5 0-2.5.8-2.5 2s1 1.6 2.5 2 2.5.8 2.5 2-1 2-2.5 2c-1.1 0-2-.5-2.5-1.5M12 6.5V8M12 16v1.5"/>',
     buildingNotes: '<path d="M4 4h11l5 5v11H4z"/><path d="M15 4v5h5M8 13h8M8 17h5"/>',
     vehicleUtil:   '<circle cx="12" cy="12" r="9"/><path d="M12 12l4-4M12 3v2M21 12h-2"/>',
