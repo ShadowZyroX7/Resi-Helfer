@@ -3081,7 +3081,7 @@
       const sender = (settings.faxSender || 'Integrierte Leitstelle').trim();
       const L = [];
       L.push('------ FAX ------- FAX ------- ALARMFAX ------- FAX -------- FAX -------', '');
-      L.push(faxPair(`Absender: ${sender}`, 'Rufnummer: 112'));
+      L.push(faxPair(`Absender: ${sender}`, 'Rufnummer: 097112/03574')); // Direktkontakt zur Leitstelle (ausgedacht)
       L.push('Fax:');
       L.push(`Termin: ${p2(t.getDate())}.${p2(t.getMonth() + 1)}.${t.getFullYear()} ${p2(t.getHours())}:${p2(t.getMinutes())} Uhr`);
       L.push(`Einsatz: ${missionId}`, '');
