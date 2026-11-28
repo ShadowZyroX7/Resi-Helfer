@@ -2998,96 +2998,113 @@
     window.addEventListener('storage', e => { if (e.key === FU_KEY) renderFollowup(); });
     setInterval(() => { if (!fuPick) renderFollowup(); }, 5000); // Status der vorgemerkten Fahrzeuge aktuell halten
 
-    // ---------- Alarmfax: Einsatz als Faxblatt zum Ansehen oder Drucken ----------
-    let faxBuildings = null;
+    // ---------- Alarmfax: Einsatz als Fax im Stil einer Integrierten Leitstelle (Schreibmaschinentext, 72 Zeichen) ----------
+    const FAX_W = 72;
     const faxAbbr = c => categories?.[c]?.readableShortName || String(c).toUpperCase();
-    const faxNorm = t => String(t || '').replace(/s+/g, ' ').trim().toLowerCase();
+    const faxCenter = t => { const s = ` ${t} `, l = Math.floor((FAX_W - s.length) / 2); return '-'.repeat(l) + s + '-'.repeat(FAX_W - l - s.length); };
+    const faxPair = (a, b) => b === undefined ? a : a.padEnd(41) + b; // zweite Spalte wie im Original ab Spalte 42
+    function faxWrap(text, indent = '') {
+      const out = [];
+      String(text || '').split(/\n/).forEach(par => {
+        let line = '';
+        par.split(/\s+/).filter(Boolean).forEach(w => {
+          if ((line + ' ' + w).trim().length > FAX_W - indent.length) { out.push(indent + line); line = w; }
+          else line = (line ? line + ' ' : '') + w;
+        });
+        out.push(indent + line);
+      });
+      return out;
+    }
     const FAX_CSS = `
-      .rh-fax-sheet { width:100%; max-width:660px; margin:0 auto; background:#fbfaf4; color:#111; padding:26px 30px 30px;
-        font:13.5px/1.45 "Courier New", Courier, monospace; box-shadow:0 12px 40px rgba(0,0,0,.5); border-radius:2px; box-sizing:border-box;
-        background-image:repeating-linear-gradient(0deg, rgba(0,0,0,.018) 0 1px, transparent 1px 3px); }
-      .rh-fax-sheet * { box-sizing:border-box; color:#111 !important; background:transparent; }
-      .rh-fax-top { display:flex; justify-content:space-between; font-size:11px; letter-spacing:.04em; border-bottom:1px solid #111; padding-bottom:6px; }
-      .rh-fax-title { margin:14px 0 4px; font:900 30px/1 Arial, sans-serif; letter-spacing:.32em; }
-      .rh-fax-kw { margin:10px 0 2px; padding:8px 10px; border:3px solid #111; font:900 21px/1.2 Arial, sans-serif; text-transform:uppercase; }
-      .rh-fax-grid { display:grid; grid-template-columns:150px 1fr; gap:3px 12px; margin:12px 0; }
-      .rh-fax-grid dt { font-weight:700; text-transform:uppercase; font-size:11.5px; padding-top:2px; }
-      .rh-fax-grid dd { margin:0; }
-      .rh-fax-h { margin:16px 0 6px; font-weight:700; text-transform:uppercase; letter-spacing:.12em; border-top:2px dashed #111; padding-top:8px; }
-      .rh-fax-call { white-space:pre-wrap; font-style:italic; }
-      .rh-fax-tbl { width:100%; border-collapse:collapse; }
-      .rh-fax-tbl th { text-align:left; font-size:11px; text-transform:uppercase; border-bottom:1px solid #111; padding:3px 4px; }
-      .rh-fax-tbl td { padding:3px 4px; border-bottom:1px dotted #999; vertical-align:top; }
-      .rh-fax-tbl td.rh-fax-st { white-space:nowrap; font-size:12px; }
-      .rh-fax-tbl tr.rh-fax-grp td { font-weight:700; border-bottom:0; padding-top:8px; }
-      .rh-fax-miss { font-weight:700; text-decoration:underline; }
-      .rh-fax-foot { margin-top:20px; font-size:10.5px; display:flex; justify-content:space-between; border-top:1px solid #111; padding-top:5px; }
+      .rh-fax-sheet { width:100%; max-width:720px; margin:0 auto; background:#fdfdfb; color:#111; padding:34px 36px 40px; box-sizing:border-box;
+        box-shadow:0 12px 40px rgba(0,0,0,.5); border-radius:2px; }
+      .rh-fax-sheet pre { margin:0; font:13px/1.5 "Courier New", Courier, monospace; color:#111 !important; background:transparent; border:0; padding:0;
+        white-space:pre; overflow:hidden; text-shadow:0 0 .5px rgba(0,0,0,.55); }
+      .rh-fax-sheet b { font-weight:700; }
     `;
+    function faxCategory(name, icon) {
+      const n = String(name || '');
+      if (/fire/i.test(icon) || /brand|brenn|feuer|bma|rauch|qualm|flamm|explosion|glut|schwel/i.test(n)) return ['B', 'B'];
+      if (/police|polizei/i.test(icon) || /diebstahl|einbruch|schlägerei|ruhestörung|randal|überfall|bedrohung|polizei|verdächtig|ladendieb|vandal|demonstr|streit/i.test(n)) return ['P', 'POL'];
+      const cats = Object.keys(missionType?.neededVehicles || {});
+      if (cats.length && cats.every(c => /rtw|ktw|nef|na|rth/i.test(c))) return ['R', 'RD'];
+      return ['T', 'THL'];
+    }
     async function faxData() {
-      if (!faxBuildings) {
-        try { faxBuildings = new Map((await fetch('/api/userBuildings').then(r => r.json())).map(b => [String(b.userBuildingID), b.userBuildingName])); }
-        catch (e) { faxBuildings = new Map(); }
-      }
       // immer den aktuellen Stand holen (die Liste im Fenster wird nur verzögert aufgefrischt)
       try { ownVehicles = new Map((await fetch('/api/userVehicles').then(r => r.json())).map(v => [String(v.userVehicleID), v])); }
       catch (e) { /* dann der letzte Stand */ }
+      let live = null;
+      try { live = window.top.ControlCenter?.missions?.[missionId] || null; } catch (e) { /* eigener Tab */ }
       const units = [];
-      for (const [id, v] of ownVehicles) {
-        if (String(v.userMissionID) !== missionId) continue;
-        units.push({ id, name: v.userVehicleName, b: v.userBuildingID, cats: catsOfType(v.vehicleID), st: `S${v.fms}` });
-      }
+      for (const [id, v] of ownVehicles) if (String(v.userMissionID) === missionId) units.push(v.userVehicleName);
       document.querySelectorAll('#mission-vehicle-group-by-vehicle .mission-vehicle.mission-vehicle-selected').forEach(el => {
-        const id = el.getAttribute('uservehicleid');
-        if (units.some(u => u.id === id)) return;
-        const v = ownVehicles.get(String(id));
-        units.push({ id, name: v?.userVehicleName || el.textContent.trim().split('\n')[0], b: v?.userBuildingID,
-          cats: catsOfVehicle(id, el.getAttribute('vehiclecategory')), st: 'neu' });
+        const v = ownVehicles.get(String(el.getAttribute('uservehicleid')));
+        if (v && !units.includes(v.userVehicleName)) units.push(v.userVehicleName);
       });
+      const call = [...document.querySelectorAll('.call-text')].map(c => c.textContent.trim()).filter(Boolean).join(' ');
+      // Anrufer, falls er sich vorstellt ("Mein Name ist …", "Hier spricht …", "Ich bin der … Samuel")
+      const NAME = '[A-ZÄÖÜ][a-zäöüß-]+';
+      const INTRO = '(?:[Mm]ein [Nn]ame ist|[Hh]ier (?:ist|spricht)|[Ii]ch hei(?:ß|ss)e|[Ii]ch bin)';
+      const caller = call.match(new RegExp(`${INTRO}\\s+((?:Frau|Herr)\\s+${NAME}(?:\\s${NAME})?)`))?.[1]
+        || call.match(new RegExp(`(?:[Mm]ein [Nn]ame ist|[Hh]ier (?:ist|spricht)|[Ii]ch hei(?:ß|ss)e)\\s+(${NAME}(?:\\s${NAME})?)`))?.[1]
+        || call.match(new RegExp(`[Ii]ch bin (?:der|die)\\s+(?:${NAME}\\s)?(${NAME})\\b`))?.[1] || '';
+      const addr = (document.querySelector('.show-mission-position')?.textContent || live?.address || '').replace(/\s+/g, ' ').trim();
+      const am = addr.match(/^(.*?)\s*(\d{5})\s+(.+)$/);
+      const streetPart = (am ? am[1] : addr.replace(/\s+[A-ZÄÖÜ][\wäöüß-]+(?:\s[A-ZÄÖÜ][\wäöüß-]+)*$/, '')).trim();
+      const sm = streetPart.match(/^(.*?)(?:\s+(\d+\s?[a-zA-Z]?))?$/);
+      const kw = missionType?.name?.trim() || document.getElementById('missionName')?.textContent.trim() || '';
+      const reqs = missionType ? computeCoverage() : [];
+      const need = reqs.reduce((t, r) => t + r.count, 0);
+      const [letter, word] = faxCategory(kw, live?.icon);
+      const size = need >= 6 ? 3 : need >= 3 ? 2 : 1;
+      const ts = live?.timestamp ? new Date(live.timestamp) : new Date();
       return {
-        kw: missionType?.name || '',
-        title: document.getElementById('missionName')?.textContent.trim() || '',
-        addr: document.querySelector('.show-mission-position')?.textContent.replace(/\s+/g, ' ').trim() || '',
-        call: [...document.querySelectorAll('.call-text')].map(c => c.textContent.trim()).filter(Boolean).join('\n'),
+        termin: isNaN(ts) ? new Date() : ts,
+        caller,
+        street: sm?.[1] || streetPart, house: sm?.[2] || '',
+        ort: am ? `${am[2]} ${am[3]}` : addr.slice(streetPart.length).trim(),
+        coords: live?.lat ? `${(+live.lat).toFixed(5)} ; ${(+live.lng).toFixed(5)} (WGS84)` : '',
+        schlagw: `#${letter}${String(1000 + (+missionTypeId % 9000)).padStart(4, '0')} [${word} ${size}] ${kw}`,
+        prio: letter === 'P' ? 2 : 1,
+        units,
+        call,
         patients: document.getElementById('patientCountHeader')?.closest('a')?.style.display === 'none' ? ''
           : document.getElementById('patientCountHeader')?.textContent.trim() || '',
-        reqs: missionType ? computeCoverage() : [],
         lage: gameMissingText(),
-        units,
+        reqs,
       };
     }
-    function faxHtml(d) {
-      const now = new Date();
-      const ts = now.toLocaleDateString('de-DE') + ' ' + now.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
-      const ST = { S1: 'S1 frei Funk', S2: 'S2 Wache', S3: 'S3 Anfahrt', S4: 'S4 Einsatzort', S7: 'S7 Transport', S8: 'S8 Zielort', neu: 'wird alarmiert' };
-      const groups = new Map();
-      d.units.slice().sort((a, b) => callCmp(a.name, b.name)).forEach(u => {
-        const g = faxBuildings.get(String(u.b)) || 'Weitere Einheiten';
-        if (!groups.has(g)) groups.set(g, []);
-        groups.get(g).push(u);
-      });
-      const reqText = d.reqs.map(r => `<span class="${r.missing ? 'rh-fax-miss' : ''}">${r.count}× ${esc(faxAbbr(r.cat))}</span>`).join(', ');
-      return `
-        <div class="rh-fax-sheet">
-          <div class="rh-fax-top"><span>LEITSTELLE · FAX</span><span>${esc(ts)}</span><span>Seite 1/1</span></div>
-          <div class="rh-fax-title">ALARMFAX</div>
-          <div class="rh-fax-kw">${esc(d.kw)}</div>
-          <dl class="rh-fax-grid">
-            ${d.title && faxNorm(d.title) !== faxNorm(d.kw) ? `<dt>Bezeichnung</dt><dd>${esc(d.title)}</dd>` : ''}
-            <dt>Einsatznummer</dt><dd>${esc(missionId)}</dd>
-            <dt>Einsatzort</dt><dd><b>${esc(d.addr) || '–'}</b></dd>
-            ${d.patients ? `<dt>Patienten</dt><dd>${esc(d.patients)}</dd>` : ''}
-            <dt>Mindestens</dt><dd>${reqText || '–'}</dd>
-            ${d.lage ? `<dt>Lagemeldung</dt><dd class="rh-fax-miss">${esc(d.lage)}</dd>` : ''}
-          </dl>
-          ${d.call ? `<div class="rh-fax-h">Meldung</div><div class="rh-fax-call">„${esc(d.call)}“</div>` : ''}
-          <div class="rh-fax-h">Alarmierte Einheiten (${d.units.length})</div>
-          ${d.units.length ? `<table class="rh-fax-tbl">
-            <tr><th>Funkrufname</th><th>Typ</th><th>Status</th></tr>
-            ${[...groups].map(([g, us]) => `<tr class="rh-fax-grp"><td colspan="3">${esc(g)}</td></tr>
-              ${us.map(u => `<tr><td>${esc(u.name)}</td><td>${esc(u.cats.map(faxAbbr).slice(0, 2).join(' / '))}</td><td class="rh-fax-st">${ST[u.st] || u.st}</td></tr>`).join('')}`).join('')}
-          </table>` : '<div>Noch keine eigenen Einheiten alarmiert.</div>'}
-          <div class="rh-fax-foot"><span>Erstellt mit ReSi-Helfer</span><span>Ende der Nachricht</span></div>
-        </div>`;
+    function faxText(d) {
+      const p2 = n => String(n).padStart(2, '0');
+      const t = d.termin;
+      const sender = (settings.faxSender || 'Integrierte Leitstelle').trim();
+      const L = [];
+      L.push('------ FAX ------- FAX ------- ALARMFAX ------- FAX -------- FAX -------', '');
+      L.push(faxPair(`Absender: ${sender}`, 'Rufnummer: 112'));
+      L.push('Fax:');
+      L.push(`Termin: ${p2(t.getDate())}.${p2(t.getMonth() + 1)}.${t.getFullYear()} ${p2(t.getHours())}:${p2(t.getMinutes())} Uhr`);
+      L.push(`Einsatz: ${missionId}`, '');
+      L.push(faxCenter('MITTEILER'), '');
+      L.push(faxPair(`Name: ${d.caller}`, 'Rufnummer:'), '');
+      L.push(faxCenter('EINSATZORT'), '');
+      L.push(faxPair(`Straße: ${d.street}`, `Haus-Nr.: ${d.house}`), '');
+      L.push(`Ort: ${d.ort}`, '');
+      L.push('Objekt:', '');
+      L.push(`Koordinaten: ${d.coords}`, '');
+      L.push(faxCenter('EINSATZGRUND'), '');
+      L.push(...faxWrap(`Schlagw.: ${d.schlagw}`));
+      L.push(`Prio.: ${d.prio}`, '');
+      L.push(faxCenter('EINSATZMITTEL'), '');
+      if (d.units.length) d.units.slice().sort(callCmp).forEach(u => L.push(u));
+      else L.push('(noch keine eigenen Einsatzmittel alarmiert)');
+      L.push('');
+      L.push(faxCenter('BEMERKUNG'), '');
+      if (d.reqs.length) L.push(...faxWrap('Mindestens: ' + d.reqs.map(r => `${r.count}x ${faxAbbr(r.cat)}`).join(', ')));
+      if (d.patients) L.push(`Patienten: ${d.patients}`);
+      if (d.lage) L.push(...faxWrap(`Lagemeldung: ${d.lage}`));
+      if (d.call) L.push(...faxWrap(`Anrufer: "${d.call}"`));
+      return L.map(esc).join('\n');
     }
     async function showFax() {
       document.getElementById('rh-fax')?.remove();
@@ -3096,22 +3113,32 @@
       wrap.id = 'rh-fax';
       wrap.innerHTML = `<style>
           #rh-fax { position:fixed; inset:0; z-index:100000; background:rgba(15,17,21,.72); overflow:auto; padding:24px 16px 40px; }
-          #rh-fax .rh-fax-bar { display:flex; gap:8px; justify-content:center; margin:0 auto 14px; max-width:660px; }
+          #rh-fax .rh-fax-bar { display:flex; gap:8px; justify-content:center; align-items:center; flex-wrap:wrap; margin:0 auto 14px; max-width:720px; }
           #rh-fax .rh-fax-bar button { border:2px solid #b1b1b1; background:#282c35; color:#fff; border-radius:100px; padding:5px 16px;
             font:700 12px Arial, sans-serif; cursor:pointer; }
           #rh-fax .rh-fax-bar button:hover { border-color:#28a745; }
           #rh-fax .rh-fax-bar button.rh-x:hover { border-color:#DB1111; }
-          #rh-fax .rh-fax-sheet { animation:rh-fax-in .45s ease-out; }
-          @keyframes rh-fax-in { from { clip-path:inset(0 0 100% 0); transform:translateY(-14px); } to { clip-path:inset(0 0 0 0); } }
+          #rh-fax .rh-fax-bar label { display:flex; align-items:center; gap:6px; color:#b1b1b1; font:700 11.5px Arial, sans-serif; }
+          #rh-fax .rh-fax-bar input { width:200px; background:#282c35; border:2px solid #b1b1b1; border-radius:100px; color:#fff;
+            padding:4px 12px; font:12px "Segoe UI", sans-serif; }
+          #rh-fax .rh-fax-sheet { animation:rh-fax-in .6s ease-out; }
+          @keyframes rh-fax-in { from { clip-path:inset(0 0 100% 0); transform:translateY(-18px); } to { clip-path:inset(0 0 0 0); } }
           ${FAX_CSS}
         </style>
         <div class="rh-fax-bar">
+          <label>Absender <input type="text" data-fax-sender value="${esc(settings.faxSender || 'Integrierte Leitstelle')}" title="Name deiner Leitstelle auf dem Fax"></label>
           <button type="button" data-fax="print">Drucken</button>
           <button type="button" data-fax="refresh">Aktualisieren</button>
           <button type="button" class="rh-x" data-fax="close">Schließen (Esc)</button>
         </div>
-        ${faxHtml(d)}`;
+        <div class="rh-fax-sheet"><pre>${faxText(d)}</pre></div>`;
       document.body.appendChild(wrap);
+      const pre = wrap.querySelector('pre');
+      wrap.querySelector('[data-fax-sender]').addEventListener('input', e => {
+        settings.faxSender = e.target.value;
+        saveSettings();
+        pre.innerHTML = faxText(d);
+      });
       wrap.addEventListener('click', e => {
         const act = e.target.closest('[data-fax]')?.dataset.fax;
         if (act === 'close' || e.target === wrap) wrap.remove();
@@ -3126,7 +3153,7 @@
       document.body.appendChild(f);
       f.contentDocument.open();
       f.contentDocument.write(`<!doctype html><html><head><meta charset="utf-8"><title>Alarmfax ${esc(missionId)}</title>
-        <style>${FAX_CSS} @page { margin:12mm; } body { margin:0; } .rh-fax-sheet { box-shadow:none; max-width:none; background:#fff; }</style>
+        <style>${FAX_CSS} @page { margin:15mm; } body { margin:0; } .rh-fax-sheet { box-shadow:none; max-width:none; padding:0; background:#fff; }</style>
         </head><body>${sheet}</body></html>`);
       f.contentDocument.close();
       setTimeout(() => { f.contentWindow.focus(); f.contentWindow.print(); setTimeout(() => f.remove(), 1000); }, 200);

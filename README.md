@@ -48,7 +48,7 @@ Alle Funktionen lassen sich einzeln an- und ausschalten. Dafür gibt es links ne
 - **Listenfilter:** „Nur benötigte“ und ein Umkreis in km.
 - **Hotkeys (frei belegbar):** Alarmieren, Freigeben, Anlegen, mit Zusatztaste jeweils auch „& Schließen“ bzw. „& öffnen“. Mit **A** / **D** springst du zum vorherigen bzw. nächsten Einsatz, mit **Alt+Enter** alarmierst du und springst danach zum nächsten Einsatz.
 - **Weiteralarmierung:** Im Einsatzfenster merkst du Fahrzeuge vor, die noch an einem anderen Einsatz gebunden sind. Sobald sie dort fertig sind (Status 1/2), alarmiert das Skript sie automatisch zu diesem Einsatz. Dafür muss die Leitstelle offen sein. Ist der Zieleinsatz vorher erledigt, verfällt die Vormerkung. Mit ✕ brichst du sie ab.
-- **Alarmfax:** Der Einsatz als Faxblatt mit Stichwort, Einsatzort, Meldung, Mindestanforderung und den alarmierten Einheiten nach Wache. Du kannst es auch drucken. Es öffnet sich über das Drucker-Symbol im Einsatz-Check oder mit der Taste **P**.
+- **Alarmfax:** Der Einsatz als Fax im Stil einer Integrierten Leitstelle, als Schreibmaschinentext mit den Abschnitten Mitteiler, Einsatzort (Straße, Haus-Nr., Ort, Koordinaten), Einsatzgrund (Schlagwort, Priorität), Einsatzmittel und Bemerkung. Der Anrufer wird aus dem Notruf erkannt, den Absender kannst du selbst eintragen. Zum Drucken gibt es einen eigenen Knopf. Es öffnet sich über das Drucker-Symbol im Einsatz-Check oder mit der Taste **P**.
 - **Stichwort fokussieren:** Beim Anlegen eines Einsatzes steht der Cursor sofort im Einsatzstichwort.
 
 ## Datenschutz
