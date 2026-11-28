@@ -58,6 +58,7 @@
       createOpen: 'Ctrl+Shift+Enter',
       prevMission: 'A',
       nextMission: 'D',
+      alarmNext: 'Alt+Enter',
     },
   };
   const settings = Object.assign({}, DEFAULTS, JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}'));
@@ -163,6 +164,7 @@
     ['createOpen', 'Anlegen & öffnen',         'Einsatz anlegen'],
     ['prevMission', 'Vorheriger Einsatz',      'Einsatzfenster – springt in der Einsatzliste nach oben'],
     ['nextMission', 'Nächster Einsatz',        'Einsatzfenster – springt in der Einsatzliste nach unten'],
+    ['alarmNext',  'Alarmieren & nächster Einsatz', 'Einsatzfenster – alarmiert und springt danach zum nächsten Einsatz'],
   ];
   // "Ctrl+Shift+Enter" aus einem Tastendruck; Buchstaben/Ziffern unabhängig von Shift
   function comboFromEvent(e) {
@@ -731,7 +733,7 @@
   // =====================================================================
   // Menü: Symbol in der Kopfleiste + Modulübersicht
   // =====================================================================
-  const VERSION = '0.13.0';
+  const VERSION = '0.14.0';
   const MODULES = [
     ['Leitstelle', [
       ['statusbar',     'Fahrzeug-Statusleiste', 'Zähler S1–S8 über den Wachen, Klick filtert'],
@@ -1536,7 +1538,7 @@
               <button class="rh-btn" data-act="rec" data-key="${a}">${ccRecording === a ? 'Abbrechen' : 'Ändern'}</button>
             </div>`).join('')}
           <div class="rh-cc-row"><div class="rh-cc-lbl"><b>Standardbelegung</b>
-            <small>Enter / ⇧+Enter / F / ⇧+F / A / D im Einsatz · Strg+Enter / Strg+⇧+Enter beim Anlegen</small></div>
+            <small>Enter / ⇧+Enter / Alt+Enter / F / ⇧+F / A / D im Einsatz · Strg+Enter / Strg+⇧+Enter beim Anlegen</small></div>
             <button class="rh-btn" data-act="keysDefault">Wiederherstellen</button></div>
         </div></div>
 
@@ -2528,6 +2530,7 @@
       const k = settings.keys;
       const parts = [['alarm', 'Alarm'], ['alarmClose', '+ Schließen'], ['share', 'Freigeben']]
         .filter(([a]) => k[a]).map(([a, l]) => `${prettyCombo(k[a])} ${l}`);
+      if (k.alarmNext) parts.push(`${prettyCombo(k.alarmNext)} Alarm + nächster`);
       const nav = [k.prevMission, k.nextMission].filter(Boolean).map(prettyCombo).join(' / ');
       if (nav) parts.push(`${nav} Einsatz wechseln`);
       const legend = parts.join(' · ');
@@ -2613,22 +2616,57 @@
       shareClose: '.alarming-submit-share-close',
     };
     // Zum vorherigen/nächsten Einsatz in der Einsatzliste der Leitstelle springen (am Ende geht es von vorn los)
-    function gotoMission(step) {
+    // Nachbar-Einsatz in der Liste der Leitstelle finden (am Ende geht es von vorn los).
+    // undefined = keine Leitstelle (eigener Tab), null = kein anderer Einsatz da
+    function neighborMission(step) {
       let top;
-      try { top = window.top.document; } catch (e) { return false; } // Einsatz in eigenem Tab geöffnet
+      try { top = window.top.document; } catch (e) { return undefined; } // Einsatz in eigenem Tab geöffnet
+      if (window.top === window) return undefined;
       const own = [...top.querySelectorAll('#missions-container-own .mission-list-mission[usermissionid]')];
       const shared = [...top.querySelectorAll('#missions-container-shared .mission-list-mission[usermissionid]')];
       const idOf = el => el.getAttribute('usermissionid');
       // in der Liste bleiben, in der der aktuelle Einsatz steht (eigene Einsätze oder Freigaben)
       const list = shared.some(el => idOf(el) === missionId) ? shared : own;
-      if (!list.length) return true;
+      if (!list.length) return null;
       const i = list.findIndex(el => idOf(el) === missionId);
       const next = i < 0 ? list[step > 0 ? 0 : list.length - 1] : list[(i + step + list.length) % list.length];
-      if (idOf(next) === missionId) return true; // nur ein Einsatz in der Liste
-      // genauso öffnen, als hätte man in der Liste auf den Einsatz geklickt
-      const opener = next.querySelector('.mission-list-content.frame-opener, .frame-opener');
-      if (opener) opener.click(); else location.href = 'mission/' + idOf(next);
-      next.scrollIntoView({ block: 'nearest' });
+      return idOf(next) === missionId ? null : idOf(next); // nur ein Einsatz in der Liste -> null
+    }
+    // Einsatz genauso öffnen, als hätte man in der Liste darauf geklickt
+    function openMission(id) {
+      let top;
+      try { top = window.top.document; } catch (e) { top = null; }
+      const el = top?.querySelector(`.mission-list-mission[usermissionid="${id}"]`);
+      const opener = el?.querySelector('.mission-list-content.frame-opener, .frame-opener');
+      if (opener) opener.click(); else location.href = 'mission/' + id;
+      el?.scrollIntoView({ block: 'nearest' });
+    }
+    function gotoMission(step) {
+      const id = neighborMission(step);
+      if (id === undefined) return false;
+      if (id) openMission(id);
+      return true;
+    }
+
+    // Alarmieren und danach zum nächsten Einsatz – erst springen, wenn das Spiel die Alarmierung bestätigt hat
+    let alarmNextBusy = false;
+    async function alarmAndNext() {
+      if (alarmNextBusy) return true;
+      const target = neighborMission(1); // vorher merken: die Liste kann sich durch die Alarmierung umsortieren
+      if (target === undefined) return false;
+      const btn = document.querySelector('.alarming-submit');
+      const selected = () => document.querySelectorAll('.mission-vehicle-selected').length;
+      const failedShown = () => { const f = document.getElementById('failedAlarming'); return !!f && !f.classList.contains('hidden') && getComputedStyle(f).display !== 'none'; };
+      if (btn && !btn.classList.contains('button-disabled') && selected()) {
+        alarmNextBusy = true;
+        btn.click();
+        btn.classList.remove('rh-flash'); void btn.offsetWidth; btn.classList.add('rh-flash');
+        const t0 = Date.now();
+        while (Date.now() - t0 < 10000 && selected() && !failedShown()) await new Promise(r => setTimeout(r, 100));
+        alarmNextBusy = false;
+        if (selected() || failedShown()) return true; // nicht (vollständig) alarmiert -> stehen bleiben, damit man es sieht
+      }
+      if (target) openMission(target);
       return true;
     }
 
@@ -2638,6 +2676,7 @@
       if (typing && needsFreeFocus(combo)) return false;
       if (settings.keys.prevMission === combo) return gotoMission(-1);
       if (settings.keys.nextMission === combo) return gotoMission(1);
+      if (settings.keys.alarmNext === combo) { alarmAndNext(); return true; }
       const action = Object.keys(MISSION_BUTTONS).find(a => settings.keys[a] === combo);
       if (!action) return false;
       const btn = document.querySelector(MISSION_BUTTONS[action]);
