@@ -3086,7 +3086,11 @@
       L.push(`Termin: ${p2(t.getDate())}.${p2(t.getMonth() + 1)}.${t.getFullYear()} ${p2(t.getHours())}:${p2(t.getMinutes())} Uhr`);
       L.push(`Einsatz: ${missionId}`, '');
       L.push(faxCenter('MITTEILER'), '');
-      L.push(faxPair(`Name: ${d.caller}`, 'Rufnummer:'), '');
+      // ausgedachte Rückrufnummer, je Einsatz immer dieselbe – aus den Nummernblöcken, die für Film und Fernsehen
+      // freigehalten sind, damit niemand Echtes getroffen wird
+      const FAKE = ['030 23125', '040 66969', '069 90009', '089 99998', '0221 4710'];
+      const fakeNo = `${FAKE[+missionId % FAKE.length]}${String(+missionId % 1000).padStart(3, '0')}`;
+      L.push(faxPair(`Name: ${d.caller}`, `Rufnummer: ${fakeNo}`), '');
       L.push(faxCenter('EINSATZORT'), '');
       L.push(faxPair(`Straße: ${d.street}`, `Haus-Nr.: ${d.house}`), '');
       L.push(`Ort: ${d.ort}`, '');
