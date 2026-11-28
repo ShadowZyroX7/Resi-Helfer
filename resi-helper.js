@@ -48,6 +48,7 @@
     personnelMulti: true,    // Wachenfenster: Mehrfachauswahl beim Personal
     realbauDept: true,       // Wachenfenster: Realbau-Karte (Soll/Ist) im Reiter Fahrzeuge
     plannedInShop: true,     // Gebäude-Kauf: vorgemerkte Wachen anzeigen
+    followup: true,          // Weiteralarmierung
     buyAssist: true,         // Fahrzeug-Shop: fehlende Fahrzeuge laut Soll + nächster Funkrufname
     alarmFax: true,          // Einsatzfenster: Alarmfax
     hotkeys: true,           // Tastenkürzel im Einsatzfenster und beim Einsatz anlegen
@@ -171,6 +172,7 @@
   }
   // Vorgemerkte (noch nicht gebaute) Wachen: [{ id: 'p…', name, buildingType, note }]
   const RBP_KEY = 'resiHelfer.realbauPlanned';
+  const FU_KEY = 'resiHelfer.followup'; // Weiteralarmierung: { fahrzeugId: { to: einsatzId, from, name, at } }
 
   // =====================================================================
   // Tastenkürzel (gemeinsam für alle Fenster)
@@ -772,6 +774,7 @@
       ['personnelMulti','Personal-Mehrfachauswahl', 'Mehrere Personen auf einmal einem Fahrzeug oder Lehrgang zuordnen'],
       ['realbauDept',   'Realbau im Wachenfenster', 'Soll/Ist und Funkrufnamen direkt bei der Wache'],
       ['plannedInShop', 'Vorgemerkte Wachen beim Kauf', 'Name und Adresse beim Bau einer neuen Wache kopieren oder eintragen'],
+      ['followup',      'Weiteralarmierung',     'Fahrzeuge an anderen Einsätzen vormerken – sie fahren nach Status 1/2 automatisch weiter'],
       ['buyAssist',     'Kauf-Assistent',        'Fahrzeug-Shop: was laut Soll fehlt und welcher Funkrufname als Nächstes dran ist'],
       ['alarmFax',      'Alarmfax',              'Einsatz als Faxblatt mit Einsatzort, Meldung und alarmierten Einheiten – auch zum Drucken'],
     ]],
@@ -1211,6 +1214,60 @@
   }
   setInterval(utilTick, 5000);
 
+
+  // =====================================================================
+  // Weiteralarmierung: vorgemerkte Fahrzeuge fahren nach ihrem Einsatz (Status 1/2) zum neuen Einsatz.
+  // Vorgemerkt wird im Einsatzfenster, ausgelöst hier in der Leitstelle.
+  // =====================================================================
+  const fuMissionExists = id => !!window.ControlCenter?.missions?.[id];
+  // Eintrag "abholen" – erst aus dem Speicher löschen, dann alarmieren (so alarmiert bei zwei offenen Tabs nur einer)
+  function fuClaim(vid) {
+    const q = readJSON(FU_KEY, {});
+    const e = q[vid];
+    if (!e) return null;
+    delete q[vid];
+    localStorage.setItem(FU_KEY, JSON.stringify(q));
+    return e;
+  }
+  function fuNotify(title, message, ok) {
+    try { if (typeof systemMessage === 'function') return systemMessage({ title, message, type: ok ? 'success' : 'danger', timeout: '4000' }); }
+    catch (e) { /* Ersatz unten */ }
+    console.log('[ReSi-Helfer]', title, message);
+  }
+  function fuTrigger(vid, fms) {
+    if (!settings.followup || (fms !== 1 && fms !== 2)) return;
+    const q = readJSON(FU_KEY, {});
+    if (!q[vid]) return;
+    const e = fuClaim(vid);
+    if (!e) return;
+    if (!fuMissionExists(e.to)) return; // Einsatz inzwischen erledigt – Vormerkung verfällt
+    try {
+      callApi('api/alarming', { userMissionID: e.to, userVehicleIDs: JSON.stringify([+vid]) },
+        () => fuNotify('Weiteralarmiert', `${e.name} fährt jetzt zu „${window.ControlCenter.missions[e.to]?.missionName || 'Einsatz'}“.`, true),
+        false,
+        () => fuNotify('Weiteralarmierung fehlgeschlagen', `${e.name} konnte nicht alarmiert werden.`, false));
+    } catch (err) { console.warn('[ReSi-Helfer] Weiteralarmierung', err); }
+  }
+  try {
+    const onFms = o => fuTrigger(String(o?.userVehicleID), +o?.userVehicleFMS);
+    window.socket?.on('vehicleFMS', onFms);
+    window.socket?.on('vehicleFMSGrouped', onFms);
+  } catch (e) { /* dann nur die Abfrage unten */ }
+  // Sicherheitsnetz: alle 4 s die Wachenliste prüfen, falls ein Statuswechsel verpasst wurde; erledigte Ziele aufräumen
+  setInterval(() => {
+    const q = readJSON(FU_KEY, {});
+    const ids = Object.keys(q);
+    if (!ids.length) return;
+    let changed = false;
+    ids.forEach(vid => {
+      if (window.ControlCenter?.missions && !fuMissionExists(q[vid].to)) { delete q[vid]; changed = true; return; }
+      const el = departments.querySelector(`.vehicle[uservehicleid="${vid}"]`);
+      const s = el ? vehicleStatus(el) : null;
+      if (s === 1 || s === 2) setTimeout(() => fuTrigger(vid, s), 0);
+    });
+    if (changed) localStorage.setItem(FU_KEY, JSON.stringify(q));
+  }, 4000);
+
   // Statistik-Karte: Auslastung im gewählten Zeitraum
   function utilCard(per) {
     if (!settings.vehicleUtil) return '';
@@ -1266,6 +1323,7 @@
     sharedMine:    '<path d="M3 16V8h11v8M14 11h4l3 3v2h-7"/><circle cx="7" cy="17" r="2"/><circle cx="17" cy="17" r="2"/><path d="M5 5h4"/>',
     tabCounters:   '<rect x="3" y="7" width="18" height="13" rx="2"/><path d="M3 11h18M9 7V4h6v3"/>',
     personnelMulti:'<rect x="3" y="4" width="6" height="6" rx="1"/><path d="M4.5 7l1 1 2-2"/><rect x="3" y="14" width="6" height="6" rx="1"/><path d="M4.5 17l1 1 2-2M12 7h9M12 17h9"/>',
+    followup:      '<path d="M4 12h11"/><path d="M11 6l6 6-6 6"/><path d="M20 5v14"/>',
     buyAssist:     '<path d="M3 4h2l2.5 11h11L21 7H6.2"/><circle cx="9" cy="19" r="1.5"/><circle cx="17" cy="19" r="1.5"/><path d="M12 8v4M10 10h4"/>',
     alarmFax:      '<path d="M7 9V3h10v6"/><rect x="3" y="9" width="18" height="9" rx="2"/><path d="M7 14h10v7H7z"/>',
     plannedInShop: '<path d="M3 21V9l9-6 9 6v12"/><path d="M12 10v6M9 13h6"/>',
@@ -2320,7 +2378,7 @@
     }
     if (act === 'reset') {
       if (!confirm('Alle ReSi-Helfer-Einstellungen, Wachen-Notizen und den Tageszähler löschen?')) return;
-      [SETTINGS_KEY, NOTES_KEY, DAILY_KEY, TX_KEY, RB_KEY, RBN_KEY, RBO_KEY, RBP_KEY, UTIL_KEY, SLOT_KEY].forEach(k => localStorage.removeItem(k));
+      [SETTINGS_KEY, NOTES_KEY, DAILY_KEY, TX_KEY, RB_KEY, RBN_KEY, RBO_KEY, RBP_KEY, UTIL_KEY, SLOT_KEY, FU_KEY].forEach(k => localStorage.removeItem(k));
       location.reload();
       return;
     }
@@ -2502,6 +2560,7 @@
           const list = await fetch('/api/userVehicles').then(r => r.json());
           ownVehicles = new Map(list.map(v => [String(v.userVehicleID), v]));
           update();
+          try { renderFollowup(); } catch (e) { /* Karte noch nicht da */ }
         } catch (e) { console.warn('[ReSi-Helfer] userVehicles fehlgeschlagen', e); }
       }, wait);
     }
@@ -2832,6 +2891,112 @@
       if (target) openMission(target);
       return true;
     }
+
+    // ---------- Weiteralarmierung: Fahrzeuge anderer Einsätze für diesen Einsatz vormerken ----------
+    const fuCard = document.createElement('div');
+    fuCard.className = 'card rh-fu';
+    const fuSel = new Set();
+    let fuPick = false;
+    const FU_BUSY = new Set([3, 4, 7, 8]);
+    const FMS_COL = { 1: '#2196F3', 2: '#28a745', 3: '#FFB300', 4: '#DB1111', 6: '#5a5a5a', 7: '#DB115C', 8: '#7A11DB' };
+    const fuMissionName = id => { try { return window.top.ControlCenter?.missions?.[id]?.missionName || `Einsatz ${id}`; } catch (e) { return `Einsatz ${id}`; } };
+    const fuPill = s => `<span class="rh-fu-st" style="background:${FMS_COL[s] || '#5a5a5a'}">${s}</span>`;
+    {
+      const st = document.createElement('style');
+      st.textContent = `
+        .rh-fu { margin-bottom:12px; }
+        .rh-fu .card-headline { display:flex; align-items:center; gap:8px; }
+        .rh-fu .rh-fu-cnt { margin-left:auto; font-size:11px; padding:0 8px; border-radius:100px; background:rgba(255,255,255,.18); }
+        .rh-fu .rh-fu-row { display:flex; align-items:center; gap:8px; padding:5px 2px; font-size:12.5px; }
+        .rh-fu .rh-fu-row + .rh-fu-row { border-top:1px solid rgba(255,255,255,.07); }
+        .rh-fu .rh-fu-st { flex:none; display:inline-grid; place-items:center; width:20px; height:20px; border-radius:100px; color:#fff;
+          font:700 11px Arial, sans-serif; }
+        .rh-fu .rh-fu-name { font-weight:700; white-space:nowrap; }
+        .rh-fu .rh-fu-from { flex:1; min-width:0; color:#b1b1b1; font-size:11.5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+        .rh-fu .rh-fu-x { flex:none; width:22px; height:22px; padding:0; border:0; border-radius:100px; background:transparent; color:#b1b1b1;
+          cursor:pointer; font:700 13px/1 Arial, sans-serif; }
+        .rh-fu .rh-fu-x:hover { color:#fff; background:rgba(219,17,17,.6); }
+        .rh-fu .rh-fu-pick { cursor:pointer; border-radius:6px; padding-left:6px; padding-right:6px; }
+        .rh-fu .rh-fu-pick:hover { background:rgba(255,255,255,.06); }
+        .rh-fu .rh-fu-pick.rh-on { background:rgba(40,167,69,.22); box-shadow:inset 3px 0 0 #28a745; }
+        .rh-fu .rh-fu-empty { color:#b1b1b1; font-size:12px; padding:2px 0 4px; }
+        .rh-fu .rh-fu-acts { display:flex; gap:6px; flex-wrap:wrap; margin-top:8px; }
+        .rh-fu .rh-fu-list { max-height:240px; overflow:auto; margin-top:6px; }
+        .rh-fu .rh-fu-sub { margin-top:8px; font-size:11px; font-weight:700; letter-spacing:.04em; text-transform:uppercase; color:#b1b1b1; }
+      `;
+      document.head.appendChild(st);
+    }
+    {
+      const col = document.querySelector('.alarmed-vehicles');
+      const after = col?.querySelector('.card.onscene') || col?.querySelector('.card.enroute');
+      if (after) after.after(fuCard); else col?.appendChild(fuCard);
+    }
+    function renderFollowup() {
+      if (!settings.followup || !fuCard.isConnected) { fuCard.style.display = 'none'; return; }
+      fuCard.style.display = '';
+      const q = readJSON(FU_KEY, {});
+      const mine = Object.entries(q).filter(([, e]) => String(e.to) === missionId);
+      const queuedAnywhere = new Set(Object.keys(q));
+      const cands = [...ownVehicles.values()]
+        .filter(v => FU_BUSY.has(v.fms) && v.userMissionID && String(v.userMissionID) !== missionId && !queuedAnywhere.has(String(v.userVehicleID)))
+        .sort((a, b) => (a.userMissionID - b.userMissionID) || callCmp(a.userVehicleName, b.userVehicleName));
+      [...fuSel].forEach(id => { if (!cands.some(v => String(v.userVehicleID) === id)) fuSel.delete(id); });
+      fuCard.innerHTML = `
+        <div class="card-headline card-headline-danger"><span>Weiteralarmierung</span>${mine.length ? `<span class="rh-fu-cnt">${mine.length}</span>` : ''}</div>
+        <div class="card-body">
+          ${mine.length ? mine.map(([vid, e]) => {
+            const v = ownVehicles.get(String(vid));
+            return `<div class="rh-fu-row">${fuPill(v?.fms ?? '?')}<span class="rh-fu-name">${esc(e.name)}</span>
+              <span class="rh-fu-from" title="fährt danach hierher">noch bei ${esc(fuMissionName(v?.userMissionID || e.from))}</span>
+              <button type="button" class="rh-fu-x" data-fu-del="${vid}" title="Weiteralarmierung abbrechen">✕</button></div>`;
+          }).join('') : '<div class="rh-fu-empty">Kein Fahrzeug vorgemerkt. Vorgemerkte Fahrzeuge fahren nach ihrem Einsatz (Status 1/2) automatisch hierher.</div>'}
+          ${fuPick ? `
+            <div class="rh-fu-sub">Fahrzeuge an anderen Einsätzen</div>
+            <div class="rh-fu-list">${cands.map(v => `
+              <div class="rh-fu-row rh-fu-pick${fuSel.has(String(v.userVehicleID)) ? ' rh-on' : ''}" data-fu-pick="${v.userVehicleID}">
+                ${fuPill(v.fms)}<span class="rh-fu-name">${esc(v.userVehicleName)}</span>
+                <span class="rh-fu-from">${esc(fuMissionName(v.userMissionID))}</span>
+              </div>`).join('') || '<div class="rh-fu-empty">Gerade ist kein eigenes Fahrzeug an einem anderen Einsatz gebunden.</div>'}</div>
+            <div class="rh-fu-acts">
+              <button type="button" class="button button-round button-success button-xs${fuSel.size ? '' : ' button-disabled'}" data-fu="save">Vormerken${fuSel.size ? ` (${fuSel.size})` : ''}</button>
+              <button type="button" class="button button-round button-xs" data-fu="close">Schließen</button>
+            </div>` : `
+            <div class="rh-fu-acts"><button type="button" class="button button-round button-success button-xs" data-fu="open">+ Fahrzeug vormerken</button></div>`}
+        </div>`;
+    }
+    fuCard.addEventListener('click', e => {
+      const del = e.target.closest('[data-fu-del]');
+      if (del) {
+        const q = readJSON(FU_KEY, {});
+        delete q[del.dataset.fuDel];
+        localStorage.setItem(FU_KEY, JSON.stringify(q));
+        renderFollowup();
+        return;
+      }
+      const pick = e.target.closest('[data-fu-pick]');
+      if (pick) {
+        const id = pick.dataset.fuPick;
+        if (fuSel.has(id)) fuSel.delete(id); else fuSel.add(id);
+        renderFollowup();
+        return;
+      }
+      const act = e.target.closest('[data-fu]')?.dataset.fu;
+      if (act === 'open') { fuPick = true; refreshOwnVehicles(); renderFollowup(); }
+      else if (act === 'close') { fuPick = false; fuSel.clear(); renderFollowup(); }
+      else if (act === 'save' && fuSel.size) {
+        const q = readJSON(FU_KEY, {});
+        fuSel.forEach(id => {
+          const v = ownVehicles.get(id);
+          if (v) q[id] = { to: +missionId, from: v.userMissionID, name: v.userVehicleName, at: Date.now() };
+        });
+        localStorage.setItem(FU_KEY, JSON.stringify(q));
+        fuSel.clear();
+        fuPick = false;
+        renderFollowup();
+      }
+    });
+    window.addEventListener('storage', e => { if (e.key === FU_KEY) renderFollowup(); });
+    setInterval(() => { if (!fuPick) renderFollowup(); }, 5000); // Status der vorgemerkten Fahrzeuge aktuell halten
 
     // ---------- Alarmfax: Einsatz als Faxblatt zum Ansehen oder Drucken ----------
     let faxBuildings = null;

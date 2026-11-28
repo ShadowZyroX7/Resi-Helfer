@@ -1,6 +1,6 @@
 # Resi-Helfer
 
-Ein Tampermonkey-Skript für [rettungssimulator.online](https://rettungssimulator.online), das Erweiterungen bringt. Es macht die Leitstelle übersichtlicher und spart Klicks. Gespielt wird aber weiter von dir: Das Skript alarmiert nie selbst.
+Ein Tampermonkey-Skript für [rettungssimulator.online](https://rettungssimulator.online), das Erweiterungen bringt. Es macht die Leitstelle übersichtlicher und spart Klicks. Gespielt wird aber weiter von dir: Das Skript alarmiert nur selbst, wenn du ein Fahrzeug zur Weiteralarmierung vormerkst.
 
 ## Installation
 
@@ -47,6 +47,7 @@ Alle Funktionen lassen sich einzeln an- und ausschalten. Dafür gibt es links ne
 - **Einsatz-Check:** Benötigte Fahrzeuge, was schon vor Ort, unterwegs oder ausgewählt ist, dazu Vergütung und Dauer.
 - **Listenfilter:** „Nur benötigte“ und ein Umkreis in km.
 - **Hotkeys (frei belegbar):** Alarmieren, Freigeben, Anlegen, mit Zusatztaste jeweils auch „& Schließen“ bzw. „& öffnen“. Mit **A** / **D** springst du zum vorherigen bzw. nächsten Einsatz, mit **Alt+Enter** alarmierst du und springst danach zum nächsten Einsatz.
+- **Weiteralarmierung:** Im Einsatzfenster merkst du Fahrzeuge vor, die noch an einem anderen Einsatz gebunden sind. Sobald sie dort fertig sind (Status 1/2), alarmiert das Skript sie automatisch zu diesem Einsatz. Dafür muss die Leitstelle offen sein. Ist der Zieleinsatz vorher erledigt, verfällt die Vormerkung. Mit ✕ brichst du sie ab.
 - **Alarmfax:** Der Einsatz als Faxblatt mit Stichwort, Einsatzort, Meldung, Mindestanforderung und den alarmierten Einheiten nach Wache. Du kannst es auch drucken. Es öffnet sich über das Drucker-Symbol im Einsatz-Check oder mit der Taste **P**.
 - **Stichwort fokussieren:** Beim Anlegen eines Einsatzes steht der Cursor sofort im Einsatzstichwort.
 
