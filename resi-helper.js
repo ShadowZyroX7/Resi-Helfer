@@ -48,6 +48,7 @@
     realbauDept: true,       // Wachenfenster: Realbau-Karte (Soll/Ist) im Reiter Fahrzeuge
     plannedInShop: true,     // Gebäude-Kauf: vorgemerkte Wachen anzeigen
     followup: true,          // Weiteralarmierung
+    eta: true,               // Ankunftszeit fahrender Fahrzeuge
     buyAssist: true,         // Fahrzeug-Shop: fehlende Fahrzeuge laut Soll + nächster Funkrufname
     alarmFax: true,          // Einsatzfenster: Alarmfax
     hotkeys: true,           // Tastenkürzel im Einsatzfenster und beim Einsatz anlegen
@@ -145,6 +146,21 @@
     while (need > 0 && (!maxLevel || L < maxLevel)) { cost += slotPrice(L); L++; need--; slots++; }
     return { slots, cost, blocked: need }; // blocked: Fahrzeuge, die selbst auf Höchststufe nicht hineinpassen
   }
+  // Restfahrzeit eines Fahrzeugs in ms. Die Leitstelle kennt für jedes fahrende eigene Fahrzeug die restlichen
+  // Wegpunkte der Karte samt Fahrzeit je Abschnitt (pathPoints: [lat, lng, ms]) – die Summe ist die Zeit bis zum Ziel.
+  function etaMs(vid) {
+    try {
+      const pp = (window.top.pathPoints || window.pathPoints)?.[vid];
+      if (!Array.isArray(pp) || pp.length < 2) return null;
+      return pp.reduce((t, p) => t + (+p[2] || 0), 0);
+    } catch (e) { return null; }
+  }
+  const fmtEta = ms => {
+    const sec = Math.max(0, Math.round(ms / 1000));
+    return sec >= 3600 ? `${Math.floor(sec / 3600)}:${String(Math.floor(sec % 3600 / 60)).padStart(2, '0')} h`
+      : `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
+  };
+  const etaClock = ms => new Date(Date.now() + ms).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
   // In die Zwischenablage kopieren – in eingebetteten Fenstern ist die Zwischenablage oft gesperrt, dann Ersatzweg
   async function copyToClipboard(text) {
     try { await navigator.clipboard.writeText(text); return true; } catch (e) { /* Ersatzweg */ }
@@ -749,6 +765,7 @@
       ['personnelMulti','Personal-Mehrfachauswahl', 'Mehrere Personen auf einmal einem Fahrzeug oder Lehrgang zuordnen'],
       ['realbauDept',   'Realbau im Wachenfenster', 'Soll/Ist und Funkrufnamen direkt bei der Wache'],
       ['plannedInShop', 'Vorgemerkte Wachen beim Kauf', 'Name und Adresse beim Bau einer neuen Wache kopieren oder eintragen'],
+      ['eta',           'Ankunftszeit (ETA)',    'Restfahrzeit und Ankunftsuhrzeit fahrender Fahrzeuge – Wachenliste und Einsatzfenster'],
       ['followup',      'Weiteralarmierung',     'Fahrzeuge an anderen Einsätzen vormerken – sie fahren nach Status 1/2 automatisch weiter'],
       ['buyAssist',     'Kauf-Assistent',        'Fahrzeug-Shop: was laut Soll fehlt und welcher Funkrufname als Nächstes dran ist'],
       ['alarmFax',      'Alarmfax',              'Einsatz als Faxblatt mit Einsatzort, Meldung und alarmierten Einheiten – auch zum Drucken'],
@@ -1180,6 +1197,38 @@
   }
   setInterval(utilTick, 5000);
 
+  // ETA in der Wachenliste: an jedem fahrenden eigenen Fahrzeug die Restfahrzeit (S3 Anfahrt, S7 Transport, Rückfahrt)
+  {
+    const st = document.createElement('style');
+    st.textContent = `
+      #departments .vehicle > a { display:flex; align-items:center; }
+      #departments .rh-eta { margin-left:auto; padding:0 7px; border-radius:100px; background:rgba(255,255,255,.1); color:#ddd;
+        font:700 10.5px/17px Arial, sans-serif; white-space:nowrap; font-variant-numeric:tabular-nums; }
+      #departments .rh-eta.rh-eta-go { background:#FFB300; color:#21242b; }
+      #departments .rh-eta.rh-eta-tr { background:#DB115C; color:#fff; }
+    `;
+    document.head.appendChild(st);
+  }
+  function renderEtas() {
+    const on = settings.eta;
+    departments.querySelectorAll('.vehicle[uservehicleid]').forEach(v => {
+      const ms = on ? etaMs(v.getAttribute('uservehicleid')) : null;
+      let chip = v.querySelector('.rh-eta');
+      if (ms === null) { chip?.remove(); return; }
+      if (!chip) {
+        chip = document.createElement('span');
+        chip.className = 'rh-eta';
+        (v.querySelector('a') || v).appendChild(chip);
+      }
+      const s = vehicleStatus(v);
+      chip.classList.toggle('rh-eta-go', s === 3);
+      chip.classList.toggle('rh-eta-tr', s === 7);
+      chip.textContent = fmtEta(ms);
+      chip.title = (s === 3 ? 'Ankunft am Einsatzort' : s === 7 ? 'Ankunft am Ziel' : 'Ankunft an der Wache') + ` ca. ${etaClock(ms)} Uhr`;
+    });
+  }
+  setInterval(renderEtas, 1000);
+
 
   // =====================================================================
   // Weiteralarmierung: vorgemerkte Fahrzeuge fahren nach ihrem Einsatz (Status 1/2) zum neuen Einsatz.
@@ -1288,6 +1337,7 @@
     sharedMine:    '<path d="M3 16V8h11v8M14 11h4l3 3v2h-7"/><circle cx="7" cy="17" r="2"/><circle cx="17" cy="17" r="2"/><path d="M5 5h4"/>',
     tabCounters:   '<rect x="3" y="7" width="18" height="13" rx="2"/><path d="M3 11h18M9 7V4h6v3"/>',
     personnelMulti:'<rect x="3" y="4" width="6" height="6" rx="1"/><path d="M4.5 7l1 1 2-2"/><rect x="3" y="14" width="6" height="6" rx="1"/><path d="M4.5 17l1 1 2-2M12 7h9M12 17h9"/>',
+    eta:           '<circle cx="12" cy="13" r="8"/><path d="M12 9v4l3 2M9 2h6"/>',
     followup:      '<path d="M4 12h11"/><path d="M11 6l6 6-6 6"/><path d="M20 5v14"/>',
     buyAssist:     '<path d="M3 4h2l2.5 11h11L21 7H6.2"/><circle cx="9" cy="19" r="1.5"/><circle cx="17" cy="19" r="1.5"/><path d="M12 8v4M10 10h4"/>',
     alarmFax:      '<path d="M7 9V3h10v6"/><rect x="3" y="9" width="18" height="9" rx="2"/><path d="M7 14h10v7H7z"/>',
@@ -2962,6 +3012,33 @@
     });
     window.addEventListener('storage', e => { if (e.key === FU_KEY) renderFollowup(); });
     setInterval(() => { if (!fuPick) renderFollowup(); }, 5000); // Status der vorgemerkten Fahrzeuge aktuell halten
+
+    // ---------- ETA bei den Fahrzeugen auf Anfahrt ----------
+    {
+      const st = document.createElement('style');
+      st.textContent = `
+        .card.enroute td.rh-eta-td { text-align:right; white-space:nowrap; }
+        .rh-eta-b { display:inline-block; padding:0 8px; border-radius:100px; background:#FFB300; color:#21242b;
+          font:700 11px/18px Arial, sans-serif; font-variant-numeric:tabular-nums; }
+        .rh-eta-b small { font-weight:400; opacity:.8; margin-left:4px; }
+      `;
+      document.head.appendChild(st);
+    }
+    function renderMissionEtas() {
+      document.querySelectorAll('.card.enroute tr[uservehicleid]').forEach(tr => {
+        const ms = settings.eta ? etaMs(tr.getAttribute('uservehicleid')) : null;
+        let td = tr.querySelector('.rh-eta-td');
+        if (ms === null) { td?.remove(); return; }
+        if (!td) {
+          td = document.createElement('td');
+          td.className = 'rh-eta-td';
+          const last = tr.lastElementChild;
+          tr.insertBefore(td, last); // vor dem "Einsatz abbrechen"-Kreuz
+        }
+        td.innerHTML = `<span class="rh-eta-b" title="Voraussichtliche Ankunft am Einsatzort">${fmtEta(ms)}<small>${etaClock(ms)}</small></span>`;
+      });
+    }
+    setInterval(renderMissionEtas, 1000);
 
     // ---------- Alarmfax: Einsatz als Fax im Stil einer Integrierten Leitstelle (Schreibmaschinentext, 72 Zeichen) ----------
     const FAX_W = 72;

@@ -20,6 +20,7 @@ Alle Funktionen lassen sich einzeln an- und ausschalten. Dafür gibt es links ne
 - **Einsatzinfos:** Mögliche Vergütung direkt in der Einsatzliste.
 - **Einsatzliste sortieren:** Wie im Spiel, unalarmierte zuerst, nach Restzeit, bestmöglicher Vergütung oder Entfernung zur nächsten eigenen Wache.
 - **Eigene Fahrzeuge bei Freigaben:** Ein Symbol zeigt, wie viele deiner Fahrzeuge bei einer Verbandsfreigabe sind. Ab einer einstellbaren Anzahl gilt sie als versorgt (grün) und rutscht ans Ende der Liste.
+- **Ankunftszeit (ETA):** An jedem fahrenden eigenen Fahrzeug in der Wachenliste steht die Restfahrzeit. Gelb heißt Anfahrt zum Einsatz, pink Transport, grau Rückfahrt zur Wache. Die Uhrzeit der Ankunft zeigt der Tooltip. Im Einsatzfenster steht sie bei „Fahrzeuge auf Anfahrt“. Die Zeit stammt aus der Route, die das Spiel auf der Karte abfährt.
 - **Wachen-Notizen:** Eigene Notizen an jeder Wache.
 - **Personal:** Vorhandenes und benötigtes Personal pro Wache.
 - **Personal-Mehrfachauswahl:** Im Wachenfenster (Reiter „Personal“) mehrere Personen auf einmal auswählen – per Kästchen, Shift für einen Bereich oder nach Merkmal (z. B. „ohne Lehrgang Gefahrgut“) – und gemeinsam einem Fahrzeug zuweisen oder für Lehrgänge vormerken.
