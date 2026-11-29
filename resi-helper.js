@@ -3024,29 +3024,33 @@
     window.addEventListener('storage', e => { if (e.key === FU_KEY) renderFollowup(); });
     setInterval(() => { if (!fuPick) renderFollowup(); }, 5000); // Status der vorgemerkten Fahrzeuge aktuell halten
 
-    // ---------- ETA bei den Fahrzeugen auf Anfahrt ----------
+    // ---------- ETA bei den Fahrzeugen auf Anfahrt: eine schmale Zeile unter dem Funkrufnamen ----------
     {
       const st = document.createElement('style');
       st.textContent = `
-        .card.enroute td.rh-eta-td { text-align:right; white-space:nowrap; }
-        .rh-eta-b { display:inline-block; padding:0 8px; border-radius:100px; background:#FFB300; color:#21242b;
-          font:700 11px/18px Arial, sans-serif; font-variant-numeric:tabular-nums; }
-        .rh-eta-b small { font-weight:400; opacity:.8; margin-left:4px; }
+        .rh-eta-line { display:flex; align-items:center; gap:6px; margin-top:3px; font:12px/1.2 "Segoe UI", sans-serif;
+          color:#FFB300; white-space:nowrap; font-variant-numeric:tabular-nums; }
+        .rh-eta-line b { font-weight:700; }
+        .rh-eta-line small { color:#b1b1b1; font-size:11px; }
       `;
       document.head.appendChild(st);
     }
     function renderMissionEtas() {
       document.querySelectorAll('.card.enroute tr[uservehicleid]').forEach(tr => {
-        const ms = settings.eta ? etaMs(tr.getAttribute('uservehicleid')) : null;
-        let td = tr.querySelector('.rh-eta-td');
-        if (ms === null) { td?.remove(); return; }
-        if (!td) {
-          td = document.createElement('td');
-          td.className = 'rh-eta-td';
-          const last = tr.lastElementChild;
-          tr.insertBefore(td, last); // vor dem "Einsatz abbrechen"-Kreuz
+        const vid = tr.getAttribute('uservehicleid');
+        const ms = settings.eta ? etaMs(vid) : null;
+        const cell = tr.querySelector('a[href^="vehicle/"]')?.closest('td') || tr.children[1];
+        let line = cell?.querySelector('.rh-eta-line');
+        if (ms === null || !cell) { line?.remove(); return; }
+        if (!line) {
+          line = document.createElement('div');
+          line.className = 'rh-eta-line';
+          line.title = 'Voraussichtliche Ankunft am Einsatzort';
+          line.innerHTML = '<svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l3 2M9 2h6"/></svg><b></b><small></small>';
+          cell.appendChild(line);
         }
-        td.innerHTML = `<span class="rh-eta-b" title="Voraussichtliche Ankunft am Einsatzort">${fmtEta(ms)}<small>${etaClock(ms)}</small></span>`;
+        line.querySelector('b').textContent = fmtEta(ms);
+        line.querySelector('small').textContent = '· an ' + etaClock(ms) + ' Uhr';
       });
     }
     setInterval(renderMissionEtas, 1000);
