@@ -148,11 +148,22 @@
   }
   // Restfahrzeit eines Fahrzeugs in ms. Die Leitstelle kennt für jedes fahrende eigene Fahrzeug die restlichen
   // Wegpunkte der Karte samt Fahrzeit je Abschnitt (pathPoints: [lat, lng, ms]) – die Summe ist die Zeit bis zum Ziel.
+  // Ablauf im Spiel: Der Marker gleitet zum nächsten Punkt, danach wird der erreichte Startpunkt aus pathPoints entfernt.
+  // pp[0] ist also das Ziel des laufenden Abschnitts (Rest aus der Karten-Animation), danach dauert pp[i] → pp[i+1] pp[i][2] ms.
+  // Beim letzten Abschnitt entfernt das Spiel nichts mehr (pp = [Start, Ziel]) – dann zählt nur der Rest der Animation.
+  // Nach der Ankunft löscht das Spiel den Marker, lässt pathPoints aber stehen – ohne Marker also keine ETA.
   function etaMs(vid) {
     try {
-      const pp = (window.top.pathPoints || window.pathPoints)?.[vid];
-      if (!Array.isArray(pp) || pp.length < 2) return null;
-      return pp.reduce((t, p) => t + (+p[2] || 0), 0);
+      const W = window.top.pathPoints ? window.top : window;
+      const pp = W.pathPoints?.[vid];
+      const marker = W.vehicles?.[vid];
+      if (!marker || !Array.isArray(pp) || pp.length < 2) return null;
+      let ms = marker._slideToUntil ? Math.max(0, marker._slideToUntil - W.performance.now()) : 0;
+      const to = marker._slideToLatLng;
+      const last = pp[pp.length - 1];
+      const onLastLeg = to && Math.abs((to.lat ?? to[0]) - last[0]) < 1e-7 && Math.abs((to.lng ?? to[1]) - last[1]) < 1e-7;
+      if (!onLastLeg) for (let i = 0; i < pp.length - 1; i++) ms += +pp[i][2] || 0;
+      return ms < 500 ? null : ms;
     } catch (e) { return null; }
   }
   const fmtEta = ms => {
