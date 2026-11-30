@@ -32,6 +32,9 @@ Alle Funktionen lassen sich einzeln an- und ausschalten. Dafür gibt es links ne
 - **Einsätze nach Uhrzeit:** Zu welcher Stunde die meisten Einsätze abgeschlossen werden.
 - **Fahrzeug-Auslastung:** Alarme und Einsatzzeit je Fahrzeug sowie der Anteil der Zeit im Einsatz. Erfasst wird, solange die Leitstelle offen ist.
 
+**Fuhrpark**
+- Alle Fahrzeuge nach Typ oder nach Wache, einklappbar, mit Anzahl je Gruppe, Status und einem ungefähren Kilometerstand je Fahrzeug. Die Kilometer misst das Skript an den Fahrtrouten, die das Spiel auf der Karte abfährt, solange die Leitstelle offen ist.
+
 **Realbau**
 - **Soll/Ist pro Wache:** Trag ein, welche echten Fahrzeuge an einer Wache stehen. Das Skript vergleicht mit deinem Spielstand und zeigt, was noch fehlt und was es kostet (Preise aus dem Fahrzeug-Shop). Mit „Ist übernehmen“ startest du vom aktuellen Bestand. Pro Fahrzeug lässt sich ein Funkrufname vormerken.
 - **Realbau im Wachenfenster:** Im Reiter „Fahrzeuge“ jeder Wache zeigt eine Karte Soll/Ist, was noch fehlt, die Kosten und die vorgemerkten Funkrufnamen (✓ wenn schon vorhanden).

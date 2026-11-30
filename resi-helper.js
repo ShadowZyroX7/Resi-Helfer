@@ -49,6 +49,7 @@
     plannedInShop: true,     // Gebäude-Kauf: vorgemerkte Wachen anzeigen
     followup: true,          // Weiteralarmierung
     eta: true,               // Ankunftszeit fahrender Fahrzeuge
+    fleetKm: true,           // Kilometerstand je Fahrzeug erfassen (Fuhrpark)
     buyAssist: true,         // Fahrzeug-Shop: fehlende Fahrzeuge laut Soll + nächster Funkrufname
     alarmFax: true,          // Einsatzfenster: Alarmfax
     hotkeys: true,           // Tastenkürzel im Einsatzfenster und beim Einsatz anlegen
@@ -776,6 +777,7 @@
       ['personnelMulti','Personal-Mehrfachauswahl', 'Mehrere Personen auf einmal einem Fahrzeug oder Lehrgang zuordnen'],
       ['realbauDept',   'Realbau im Wachenfenster', 'Soll/Ist und Funkrufnamen direkt bei der Wache'],
       ['plannedInShop', 'Vorgemerkte Wachen beim Kauf', 'Name und Adresse beim Bau einer neuen Wache kopieren oder eintragen'],
+      ['fleetKm',       'Kilometerstand',        'Zählt die gefahrenen Kilometer je Fahrzeug für die Seite Fuhrpark'],
       ['eta',           'Ankunftszeit (ETA)',    'Restfahrzeit und Ankunftsuhrzeit fahrender Fahrzeuge – Wachenliste und Einsatzfenster'],
       ['followup',      'Weiteralarmierung',     'Fahrzeuge an anderen Einsätzen vormerken – sie fahren nach Status 1/2 automatisch weiter'],
       ['buyAssist',     'Kauf-Assistent',        'Fahrzeug-Shop: was laut Soll fehlt und welcher Funkrufname als Nächstes dran ist'],
@@ -1240,6 +1242,66 @@
   }
   setInterval(renderEtas, 1000);
 
+  // =====================================================================
+  // Kilometerstand: Das Spiel schickt bei jeder Fahrt die ganze Route an die Leitstelle (drawVehicle).
+  // Das Skript misst sie und zählt die Kilometer je Fahrzeug zusammen – solange die Leitstelle offen ist.
+  // =====================================================================
+  const KM_KEY = 'resiHelfer.km'; // { _since: ms, [fahrzeugId]: { km, end: [lat, lng], eta: ms } }
+  const havKm = (a, b) => {
+    const r = x => x * Math.PI / 180;
+    const h = Math.sin(r(b[0] - a[0]) / 2) ** 2 + Math.cos(r(a[0])) * Math.cos(r(b[0])) * Math.sin(r(b[1] - a[1]) / 2) ** 2;
+    return 2 * 6371 * Math.asin(Math.sqrt(h));
+  };
+  const pathKm = p => { let d = 0; for (let i = 1; i < p.length; i++) d += havKm(p[i - 1], p[i]); return d; };
+  // laufende Fahrten (nur im Speicher): wie viel der Route ist nach der verstrichenen Zeit noch zu fahren?
+  const kmLive = new Map();
+  function kmLeft(vid) {
+    const L = kmLive.get(vid);
+    if (!L) return 0;
+    let t = Date.now() - L.t0, left = 0;
+    for (let i = 1; i < L.path.length; i++) {
+      const seg = havKm(L.path[i - 1], L.path[i]), dur = +L.path[i - 1][2] || 0;
+      if (t >= dur) { t -= dur; continue; }
+      left += dur ? seg * (1 - t / dur) : seg;
+      t = 0;
+    }
+    return left;
+  }
+  function kmRecord(obj) {
+    const vid = String(obj?.userVehicleID || '');
+    const path = obj?.path;
+    if (!vid || !Array.isArray(path) || path.length < 2) return;
+    const store = readJSON(KM_KEY, {});
+    store._since ||= Date.now();
+    const e = (store[vid] ||= { km: 0 });
+    const end = path[path.length - 1];
+    const eta = Date.now() + path.reduce((t, p) => t + (+p[2] || 0), 0);
+    // dieselbe Fahrt noch einmal (z. B. nach F5 oder Statuswechsel unterwegs)? Dann nicht doppelt zählen
+    const same = e.end && Math.abs(e.end[0] - end[0]) < 1e-6 && Math.abs(e.end[1] - end[1]) < 1e-6 && Math.abs((e.eta || 0) - eta) < 30000;
+    if (!same) {
+      let add = pathKm(path);
+      // fährt das Fahrzeug noch und bekommt ein neues Ziel: den nicht mehr gefahrenen Rest der alten Route abziehen
+      add -= kmLeft(vid);
+      e.km = Math.round((e.km + Math.max(0, add)) * 100) / 100;
+    }
+    kmLive.set(vid, { path, t0: Date.now() });
+    e.end = [end[0], end[1]];
+    e.eta = eta;
+    localStorage.setItem(KM_KEY, JSON.stringify(store));
+  }
+  // dieselben Routen-Meldungen, mit denen der Server die Fahrzeuge auf die Karte schickt (inkl. Trägerfahrzeug)
+  function kmOnPath(obj) {
+    try {
+      if (!settings.fleetKm || !obj) return;
+      kmRecord(obj);
+      if (obj.carrier) kmRecord(obj.carrier);
+    } catch (err) { console.warn('[ReSi-Helfer] Kilometer', err); }
+  }
+  try {
+    window.socket?.on('vehiclePath', kmOnPath);
+    window.socket?.on('vehiclePathGrouped', list => (list || []).forEach(kmOnPath));
+  } catch (e) { /* ohne Socket keine Erfassung */ }
+
 
   // =====================================================================
   // Weiteralarmierung: vorgemerkte Fahrzeuge fahren nach ihrem Einsatz (Status 1/2) zum neuen Einsatz.
@@ -1348,6 +1410,7 @@
     sharedMine:    '<path d="M3 16V8h11v8M14 11h4l3 3v2h-7"/><circle cx="7" cy="17" r="2"/><circle cx="17" cy="17" r="2"/><path d="M5 5h4"/>',
     tabCounters:   '<rect x="3" y="7" width="18" height="13" rx="2"/><path d="M3 11h18M9 7V4h6v3"/>',
     personnelMulti:'<rect x="3" y="4" width="6" height="6" rx="1"/><path d="M4.5 7l1 1 2-2"/><rect x="3" y="14" width="6" height="6" rx="1"/><path d="M4.5 17l1 1 2-2M12 7h9M12 17h9"/>',
+    fleetKm:       '<path d="M3 12a9 9 0 1 1 18 0"/><path d="M12 12l4-3"/><path d="M5 16h14"/>',
     eta:           '<circle cx="12" cy="13" r="8"/><path d="M12 9v4l3 2M9 2h6"/>',
     followup:      '<path d="M4 12h11"/><path d="M11 6l6 6-6 6"/><path d="M20 5v14"/>',
     buyAssist:     '<path d="M3 4h2l2.5 11h11L21 7H6.2"/><circle cx="9" cy="19" r="1.5"/><circle cx="17" cy="19" r="1.5"/><path d="M12 8v4M10 10h4"/>',
@@ -1600,8 +1663,146 @@
   const SETTINGS_ICON = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>';
   const REALBAU_ICON = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21V9l9-6 9 6v12"/><path d="M9 21v-6h6v6"/></svg>';
   const STATS_ICON = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20V12M10 20V6M16 20v-9M22 20H2"/></svg>';
+  const FLEET_ICON = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 16V7h13v9M14 10h4l4 4v2h-8"/><circle cx="6" cy="17.5" r="2"/><circle cx="17" cy="17.5" r="2"/></svg>';
   const GRID_ICON = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>';
   const secIcon = k => `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">${MOD_ICONS[k]}</svg>`;
+
+  // =====================================================================
+  // KONTROLLZENTRUM: Fuhrpark – Fahrzeuge nach Typ oder Wache, mit ungefährem Kilometerstand
+  // =====================================================================
+  let flData = null, flLoading = null, flLoaded = 0, flGroup = 'type', flSort = 'km';
+  const flOpen = new Set();
+  const FL_COL = { 1: '#2196F3', 2: '#28a745', 3: '#FFB300', 4: '#DB1111', 5: '#b02ad1', 6: '#5a5a5a', 7: '#DB115C', 8: '#7A11DB' };
+  {
+    const st = document.createElement('style');
+    st.textContent = `
+      #rh-cc .rh-fl-tools { display:flex; gap:6px; flex-wrap:wrap; align-items:center; margin-bottom:14px; }
+      #rh-cc .rh-fl-tools .rh-fl-sp { flex:1; }
+      #rh-cc .rh-fl-grp { background:#21242b; border-radius:12.5px; margin-bottom:8px; overflow:hidden; }
+      #rh-cc .rh-fl-head { display:flex; align-items:center; gap:10px; padding:10px 14px; cursor:pointer; user-select:none; }
+      #rh-cc .rh-fl-head:hover { background:rgba(255,255,255,.03); }
+      #rh-cc .rh-fl-caret { color:#b1b1b1; transition:transform .15s; width:12px; }
+      #rh-cc .rh-fl-grp:not(.rh-open) .rh-fl-caret { transform:rotate(-90deg); }
+      #rh-cc .rh-fl-title { flex:1; min-width:0; font-weight:700; font-size:13.5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+      #rh-cc .rh-fl-title small { font-weight:400; color:#b1b1b1; margin-left:6px; }
+      #rh-cc .rh-fl-cnt { min-width:30px; text-align:center; padding:1px 9px; border-radius:100px; background:#DB1111; color:#fff; font-weight:700; font-size:12px; }
+      #rh-cc .rh-fl-sum { min-width:90px; text-align:right; color:#b1b1b1; font-size:12px; font-variant-numeric:tabular-nums; }
+      #rh-cc .rh-fl-body { display:none; padding:0 14px 8px; }
+      #rh-cc .rh-fl-grp.rh-open .rh-fl-body { display:block; }
+      #rh-cc .rh-fl-row { display:grid; grid-template-columns:22px minmax(0,1.4fr) minmax(0,1fr) 150px 80px; align-items:center; gap:10px;
+        padding:6px 0; font-size:12.5px; border-top:1px solid rgba(255,255,255,.06); }
+      #rh-cc .rh-fl-st { display:inline-grid; place-items:center; width:20px; height:20px; border-radius:5px; color:#fff; font:700 11px Arial, sans-serif; }
+      #rh-cc .rh-fl-name { font-weight:700; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+      #rh-cc .rh-fl-sub { color:#b1b1b1; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+      #rh-cc .rh-fl-bar { height:6px; border-radius:100px; background:#282c35; overflow:hidden; }
+      #rh-cc .rh-fl-bar i { display:block; height:100%; background:#28a745; border-radius:100px; }
+      #rh-cc .rh-fl-km { text-align:right; font-weight:700; font-variant-numeric:tabular-nums; }
+      #rh-cc .rh-fl-km.rh-zero { color:#6c757d; font-weight:400; }
+      @media (max-width: 760px) { #rh-cc .rh-fl-row { grid-template-columns:22px minmax(0,1fr) 70px; } #rh-cc .rh-fl-row .rh-fl-sub, #rh-cc .rh-fl-row .rh-fl-bar { display:none; } }
+    `;
+    document.head.appendChild(st);
+  }
+  function loadFleet() {
+    if (flLoading) return flLoading;
+    flLoading = Promise.all([
+      fetch('/api/userVehicles').then(r => r.json()),
+      fetch('/api/userBuildings').then(r => r.json()),
+    ]).then(([vs, bs]) => {
+      const bName = new Map(bs.map(b => [String(b.userBuildingID), b.userBuildingName]));
+      // Typ-Kürzel aus der Wachenliste der Leitstelle, z. B. "(LF 20/16)"
+      const typeOf = new Map();
+      departments.querySelectorAll('.vehicle[uservehicleid]').forEach(v => {
+        const t = v.querySelectorAll('.vehicle-name span')[1]?.textContent.trim().replace(/^\(|\)$/g, '');
+        if (t) typeOf.set(v.getAttribute('uservehicleid'), t);
+      });
+      flData = vs.map(v => ({
+        id: String(v.userVehicleID), name: v.userVehicleName, fms: v.fms, typeId: v.vehicleID,
+        type: typeOf.get(String(v.userVehicleID)) || `Typ ${v.vehicleID}`,
+        station: bName.get(String(v.userBuildingID)) || 'Unbekannte Wache',
+      }));
+      flLoaded = Date.now();
+    }).catch(e => { console.warn('[ReSi-Helfer] Fuhrpark', e); flData = flData || []; })
+      .finally(() => { flLoading = null; if (ccPage === 'fleet' && document.getElementById('rh-cc')) renderCenter(); });
+    return flLoading;
+  }
+  function renderFleet(body, h2, p) {
+    h2.textContent = 'Fuhrpark';
+    p.textContent = 'Deine Fahrzeuge nach Typ oder Wache – mit ungefährem Kilometerstand.';
+    if (!flLoading && Date.now() - flLoaded > 30000) loadFleet();
+    if (!flData) { body.innerHTML = '<div class="rh-st-loading">Lade Fahrzeuge …</div>'; return; }
+    const km = readJSON(KM_KEY, {});
+    const kmOf = id => +km[id]?.km || 0;
+    const nf0 = n => Math.round(n).toLocaleString('de-DE');
+    const list = flData.map(v => ({ ...v, km: kmOf(v.id) }));
+    const totalKm = list.reduce((t, v) => t + v.km, 0);
+    const maxKm = Math.max(1, ...list.map(v => v.km));
+    const types = new Set(list.map(v => v.type));
+    const top = list.slice().sort((a, b) => b.km - a.km)[0];
+    const since = km._since ? new Date(km._since).toLocaleDateString('de-DE') : '';
+
+    const key = v => flGroup === 'type' ? v.type : v.station;
+    const groups = new Map();
+    list.forEach(v => { const k = key(v); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(v); });
+    const sorted = [...groups].sort((a, b) => b[1].length - a[1].length || callCmp(a[0], b[0]));
+    const sortRows = rows => rows.slice().sort(flSort === 'km' ? (a, b) => b.km - a.km || callCmp(a.name, b.name) : (a, b) => callCmp(a.name, b.name));
+    const chip = (attr, val, cur, label) => `<span class="rh-cc-chip${cur === val ? ' rh-act' : ''}" ${attr}="${val}">${label}</span>`;
+
+    body.innerHTML = `
+      <div class="rh-st-kpis">
+        <div class="rh-st-kpi"><small>Fahrzeuge</small><b>${list.length}</b><em>in ${new Set(list.map(v => v.station)).size} Wachen</em></div>
+        <div class="rh-st-kpi"><small>Fahrzeugtypen</small><b>${types.size}</b><em>verschiedene Typen</em></div>
+        <div class="rh-st-kpi"><small>Gefahren gesamt</small><b>${nf0(totalKm)} km</b><em>${since ? `seit ${since}` : 'Erfassung startet mit der nächsten Fahrt'}</em></div>
+        <div class="rh-st-kpi"><small>Meiste Kilometer</small><b>${top && top.km ? nf0(top.km) + ' km' : '–'}</b><em>${top && top.km ? esc(top.name) : 'noch keine Fahrt erfasst'}</em></div>
+      </div>
+      <div class="rh-fl-tools">
+        ${chip('data-fl-group', 'type', flGroup, 'Nach Typ')}${chip('data-fl-group', 'station', flGroup, 'Nach Wache')}
+        <span class="rh-fl-sp"></span>
+        ${chip('data-fl-sort', 'km', flSort, 'Sortiert nach km')}${chip('data-fl-sort', 'name', flSort, 'Sortiert nach Name')}
+        <button class="rh-btn" data-fl-all>${sorted.every(([k]) => flOpen.has(flGroup + '|' + k)) ? 'Alle zuklappen' : 'Alle aufklappen'}</button>
+      </div>
+      ${sorted.map(([k, rows]) => {
+        const sum = rows.reduce((t, v) => t + v.km, 0);
+        const open = flOpen.has(flGroup + '|' + k);
+        const sub = flGroup === 'type' ? `${new Set(rows.map(v => v.station)).size} ${new Set(rows.map(v => v.station)).size === 1 ? 'Wache' : 'Wachen'}`
+          : [...new Set(rows.map(v => v.type))].length + ' Typen';
+        return `
+        <div class="rh-fl-grp${open ? ' rh-open' : ''}">
+          <div class="rh-fl-head" data-fl-toggle="${esc(k)}">
+            <span class="rh-fl-caret">▾</span>
+            <span class="rh-fl-title">${esc(k)}<small>${sub}</small></span>
+            <span class="rh-fl-sum">${nf0(sum)} km</span>
+            <span class="rh-fl-cnt" title="Anzahl Fahrzeuge">${rows.length}</span>
+          </div>
+          <div class="rh-fl-body">${sortRows(rows).map(v => `
+            <div class="rh-fl-row">
+              <span class="rh-fl-st" style="background:${FL_COL[v.fms] || '#5a5a5a'}" title="Status ${v.fms}">${v.fms}</span>
+              <span class="rh-fl-name" title="${esc(v.name)}">${esc(v.name)}</span>
+              <span class="rh-fl-sub">${esc(flGroup === 'type' ? v.station : v.type)}</span>
+              <span class="rh-fl-bar" title="${nf0(v.km)} km"><i style="width:${Math.round(v.km / maxKm * 100)}%"></i></span>
+              <span class="rh-fl-km${v.km ? '' : ' rh-zero'}">${v.km >= 10 ? nf0(v.km) : v.km.toLocaleString('de-DE', { maximumFractionDigits: 1 })} km</span>
+            </div>`).join('')}
+          </div>
+        </div>`;
+      }).join('') || '<div class="rh-st-empty">Keine Fahrzeuge gefunden.</div>'}
+      <div class="rh-st-foot"><span>Kilometer ungefähr: gemessen an den Fahrtrouten, die das Spiel auf der Karte abfährt – nur solange die Leitstelle offen ist${settings.fleetKm ? '' : ' (Erfassung ist ausgeschaltet)'}.</span>
+        <button class="rh-btn" data-fl-reload>Aktualisieren</button></div>`;
+  }
+  function onFleetClick(e) {
+    const t = e.target.closest('[data-fl-toggle],[data-fl-group],[data-fl-sort],[data-fl-all],[data-fl-reload]');
+    if (!t) return false;
+    if (t.dataset.flToggle !== undefined) {
+      const k = flGroup + '|' + t.dataset.flToggle;
+      if (flOpen.has(k)) flOpen.delete(k); else flOpen.add(k);
+    } else if (t.dataset.flGroup) flGroup = t.dataset.flGroup;
+    else if (t.dataset.flSort) flSort = t.dataset.flSort;
+    else if (t.hasAttribute('data-fl-all')) {
+      const keys = [...new Set((flData || []).map(v => flGroup === 'type' ? v.type : v.station))].map(k => flGroup + '|' + k);
+      const allOpen = keys.every(k => flOpen.has(k));
+      keys.forEach(k => allOpen ? flOpen.delete(k) : flOpen.add(k));
+    } else if (t.hasAttribute('data-fl-reload')) { flLoaded = 0; loadFleet(); }
+    renderCenter();
+    return true;
+  }
 
   let ccPage = 'modules', ccQuery = '', ccFilter = 'all', ccRecording = null;
 
@@ -1618,6 +1819,7 @@
           <div class="rh-cc-brand"><div class="rh-cc-logo">${ICON}</div><div><b>ReSi-Helfer</b><small>Kontrollzentrum</small></div></div>
           <div class="rh-cc-nav" data-page="modules">${GRID_ICON}<span>Module</span><span class="rh-cc-count"></span></div>
           <div class="rh-cc-nav" data-page="stats">${STATS_ICON}<span>Statistik</span></div>
+          <div class="rh-cc-nav" data-page="fleet">${FLEET_ICON}<span>Fuhrpark</span></div>
           <div class="rh-cc-nav" data-page="realbau">${REALBAU_ICON}<span>Realbau</span></div>
           <div class="rh-cc-nav" data-page="settings">${SETTINGS_ICON}<span>Einstellungen</span></div>
           <div class="rh-cc-sidefoot"><div class="rh-cc-updbox"></div><div class="rh-cc-active"></div><div class="rh-cc-meter"><i></i></div>Version ${VERSION}</div>
@@ -1690,6 +1892,8 @@
       renderStats(body, h2, p);
     } else if (ccPage === 'realbau') {
       renderRealbau(body, h2, p);
+    } else if (ccPage === 'fleet') {
+      renderFleet(body, h2, p);
     } else {
       h2.textContent = 'Einstellungen';
       p.textContent = 'Feinschliff für die Module, Töne und deine Daten.';
@@ -2342,6 +2546,7 @@
   }
 
   async function onCenterClick(e) {
+    if (ccPage === 'fleet' && onFleetClick(e)) return;
     const numBtn = e.target.closest('[data-num]');
     if (numBtn) {
       const input = numBtn.parentElement.querySelector('input[type="number"]');
@@ -2404,7 +2609,7 @@
     }
     if (act === 'reset') {
       if (!confirm('Alle ReSi-Helfer-Einstellungen, Wachen-Notizen und den Tageszähler löschen?')) return;
-      [SETTINGS_KEY, NOTES_KEY, DAILY_KEY, TX_KEY, RB_KEY, RBN_KEY, RBO_KEY, RBP_KEY, UTIL_KEY, SLOT_KEY, FU_KEY].forEach(k => localStorage.removeItem(k));
+      [SETTINGS_KEY, NOTES_KEY, DAILY_KEY, TX_KEY, RB_KEY, RBN_KEY, RBO_KEY, RBP_KEY, UTIL_KEY, SLOT_KEY, FU_KEY, KM_KEY].forEach(k => localStorage.removeItem(k));
       location.reload();
       return;
     }
