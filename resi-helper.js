@@ -3896,11 +3896,14 @@
       renderFa(body); // Kopier-Symbole aus der Font-Awesome-Bibliothek des Spiels
     }
 
-    // Ein-/Ausklappen über die Kopfzeile, Zustand für alle Wachen merken
-    const OPEN_KEY = 'resiHelfer.realbauDeptOpen';
-    const applyOpen = () => card.classList.toggle('rh-collapsed', localStorage.getItem(OPEN_KEY) === '0');
+    // Ein-/Ausklappen über die Kopfzeile – Zustand je Wache merken ({ wachenId: true } = zugeklappt)
+    const CLOSED_KEY = 'resiHelfer.realbauDeptClosed';
+    localStorage.removeItem('resiHelfer.realbauDeptOpen'); // alter Schalter galt für alle Wachen gleichzeitig
+    const applyOpen = () => card.classList.toggle('rh-collapsed', !!readJSON(CLOSED_KEY, {})[buildingId]);
     head.addEventListener('click', () => {
-      localStorage.setItem(OPEN_KEY, card.classList.contains('rh-collapsed') ? '1' : '0');
+      const closed = readJSON(CLOSED_KEY, {});
+      if (card.classList.contains('rh-collapsed')) delete closed[buildingId]; else closed[buildingId] = true;
+      localStorage.setItem(CLOSED_KEY, JSON.stringify(closed));
       applyOpen();
     });
     applyOpen();
