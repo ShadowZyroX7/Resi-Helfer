@@ -974,7 +974,9 @@
       latestVersion = cached.latest; updateChecked = cached.checked;
     } else {
       try {
-        const text = await fetch(`${UPDATE_URL}?t=${Date.now()}`, { cache: 'no-store' })
+        // bewusst OHNE Zeitstempel: GitHub hält die Datei bis zu 5 Minuten im Zwischenspeicher. Tampermonkey lädt beim
+        // Installieren denselben Link – mit Zeitstempel sähen wir eine neue Version, die sich noch gar nicht installieren lässt.
+        const text = await fetch(UPDATE_URL, { cache: 'no-store' })
           .then(r => (r.ok ? r.text() : Promise.reject(new Error('HTTP ' + r.status))));
         latestVersion = text.match(/@version\s+([\d.]+)/)?.[1] || null;
         updateChecked = Date.now();
