@@ -531,10 +531,55 @@
   // Namen robust vergleichen: manche Einsatztypen haben im Spiel z. B. ein Leerzeichen am Anfang
   // (" Austritt Kohlenstoffmonoxid") – also Leerzeichen und Groß-/Kleinschreibung angleichen
   const normName = s => String(s || '').normalize('NFC').replace(/\s+/g, ' ').trim().toLowerCase();
+    // Typ eines Einsatzes bestimmen. Verbandseinsätze haben einen frei gewählten Namen,
+  // daher: erst Name, dann Typ-ID aus den Live-Daten, zuletzt aus dem Einsatzfenster (einmalig, wird gemerkt)
+  let missionTypesById = null;
+  const TYPEID_KEY = 'resiHelfer.missionTypeIds'; // { einsatzId: typId }
+  const typeIdCache = readJSON(TYPEID_KEY, {});
+  const typeIdFetching = new Set();
+  const typeIdQueue = [];
+  let typeIdBusy = false;
+
+  async function drainTypeIds() {
+    typeIdBusy = true;
+    while (typeIdQueue.length) {
+      const id = typeIdQueue.shift();
+      try {
+        const html = await fetch('mission/' + id).then(r => r.text());
+        const tid = new DOMParser().parseFromString(html, 'text/html')
+          .querySelector('.detail-title[missionid]')?.getAttribute('missionid');
+        if (tid) typeIdCache[id] = tid;
+      } catch (e) { /* beim nächsten Laden nochmal */ }
+      await new Promise(r => setTimeout(r, 400)); // Server schonen
+    }
+    const keys = Object.keys(typeIdCache);
+    if (keys.length > 500) keys.slice(0, keys.length - 500).forEach(k => delete typeIdCache[k]);
+    localStorage.setItem(TYPEID_KEY, JSON.stringify(typeIdCache));
+    typeIdBusy = false;
+    decorateMissions();
+  }
+
+  function missionTypeOf(el) {
+    const id = el.getAttribute('usermissionid');
+    const byName = missionTypesByName?.get(normName(missionName(el)));
+    if (byName) return byName;
+    if (!missionTypesById) return null;
+    const live = window.ControlCenter?.missions?.[id] || {};
+    const direct = live.missionID ?? live.missionTypeID ?? live.missionId ?? live.typeID;
+    const tid = direct != null ? String(direct) : typeIdCache[id];
+    if (tid && missionTypesById.has(tid)) return missionTypesById.get(tid);
+    if (!typeIdFetching.has(id) && el.closest('#missions-container-shared')) {
+      typeIdFetching.add(id);
+      typeIdQueue.push(id);
+      if (!typeIdBusy) drainTypeIds();
+    }
+    return null;
+  };
   fetch('/api/missions').then(r => r.json()).then(types => {
     missionTypesByName = new Map(Object.values(types).map(t => [normName(t.name), t]));
+    missionTypesById = new Map(Object.values(types).map(t => [String(t.id), t]));   // <-- neu
     decorateMissions();
-  }).catch(e => console.warn('[ReSi-Helfer] Einsatztypen nicht geladen', e));
+  });
 
   const kShort = n => n >= 1000
     ? (n / 1000).toLocaleString('de-DE', { maximumFractionDigits: 1 }) + 'k'
@@ -542,7 +587,7 @@
 
   function renderMissionInfo(m) {
     let info = m.querySelector('.rh-minfo');
-    const type = settings.missionInfo && missionTypesByName?.get(normName(missionName(m)));
+    const type = settings.missionInfo && missionTypeOf(m);
     if (!type) { info?.remove(); return; }
     if (info?.dataset.k === String(type.id)) return;
     if (!info) {
@@ -701,17 +746,24 @@
       const keyOf = el => {
         const id = el.getAttribute('usermissionid');
         const live = window.ControlCenter?.missions?.[id] || {};
+        const own = ownByMission.get(id) || 0;
         // versorgte Freigaben immer ans Ende
-        const enough = shared && settings.sharedMine && (ownByMission.get(id) || 0) >= enoughLimit() ? 1 : 0;
+        const enough = shared && settings.sharedMine && own >= enoughLimit() ? 1 : 0;
         let primary = 0;
-        if (mode === 'unalarmed') primary = live.status === 1 ? 0 : 1;
-        else if (mode === 'time') {
-          const left = live.finishTime ? Date.parse(live.finishTime) - now : NaN;
+        if (mode === 'unalarmed') {
+          // Freigabe: "unalarmiert" = ich habe noch kein eigenes Fahrzeug dort
+          primary = shared ? (own > 0 || live.ownParticipation ? 1 : 0) : (live.status === 1 ? 0 : 1);
+        } else if (mode === 'time') {
+          const ft = live.finishTime || el.querySelector('.mission-list-progress')?.getAttribute('finishtime');
+          const left = ft ? Date.parse(ft) - now : NaN;
           primary = left > 0 ? left : Infinity;
         } else if (mode === 'credits') {
-          const t = missionTypesByName?.get(normName(missionName(el)));
+          const t = missionTypeOf(el);
           primary = t ? -(t.maxCredits || t.credits || 0) : Infinity;
-        } else if (mode === 'distance') primary = nearestKm(+live.lat, +live.lng);
+        } else if (mode === 'distance') {
+          const pin = el.querySelector('.mapLocate');
+          primary = nearestKm(+(live.lat ?? pin?.getAttribute('lat')), +(live.lng ?? pin?.getAttribute('lng')));
+        }
         return [enough, primary];
       };
       const keyed = items.map(el => ({ el, i: firstSeen.get(el.getAttribute('usermissionid')), k: keyOf(el) }));
@@ -761,7 +813,7 @@
   // =====================================================================
   // Menü: Symbol in der Kopfleiste + Modulübersicht
   // =====================================================================
-  const VERSION = '0.16.1';
+  const VERSION = '0.16.2';
   const MODULES = [
     ['Leitstelle', [
       ['statusbar',     'Fahrzeug-Statusleiste', 'Zähler S1–S8 über den Wachen, Klick filtert'],
