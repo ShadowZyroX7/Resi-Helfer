@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ReSi-Helfer
 // @namespace    https://github.com/ShadowZyroX7/Resi-Helfer
-// @version      0.16.1
+// @version      0.16.2
 // @description  Komfort für den Rettungssimulator: Statusleiste, Einsatz-Check, Countdown, Hotkeys, Notizen, Tagesleiste und mehr – alles einzeln abschaltbar.
 // @match        https://rettungssimulator.online/*
 // @icon         https://rettungssimulator.online/images/ReSi-Logo.svg
