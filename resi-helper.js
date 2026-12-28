@@ -35,7 +35,10 @@
     listMaxKm: 0,            // Fahrzeugliste: max. Entfernung in km (0 = alle)
     missionInfo: true,       // Einsatzliste: Vergütung
     missionSortBar: true,    // Sortier-Auswahl über der Einsatzliste
-    missionSort: 'default',  // default | unalarmed | time | credits | distance
+    missionSort: 'default',  // eigene Einsätze: default | unalarmed | time | credits | distance
+    missionSortDir: 'asc',   // asc = Pfeil runter (kleinste zuerst), desc = Pfeil hoch (größte zuerst)
+    missionSortShared: 'default', // Freigaben: eigene Auswahl
+    missionSortDirShared: 'asc',
     sharedMine: true,        // Freigaben: Symbol mit Anzahl eigener alarmierter Fahrzeuge
     sharedEnough: 4,         // ab so vielen eigenen Fahrzeugen gilt eine Freigabe als versorgt
     headerStats: true,       // Statistik-Leiste in der Kopfzeile
@@ -648,11 +651,24 @@
   // =====================================================================
   const SORTS = [
     ['default',   'Wie im Spiel'],
-    ['unalarmed', 'Unalarmierte zuerst'],
-    ['time',      'Restzeit (kürzeste zuerst)'],
-    ['credits',   'Max. Vergütung'],      // sortiert nach der bestmöglichen Vergütung
-    ['distance',  'Entfernung (nächste zuerst)'],
+    ['unalarmed', 'Alarmierung'],
+    ['time',      'Restzeit'],
+    ['credits',   'Vergütung'],
+    ['distance',  'Entfernung'],
   ];
+  const SORT_DEFAULT_DIR = { default: 'asc', unalarmed: 'asc', time: 'asc', credits: 'desc', distance: 'asc' };
+  const SORT_LABELS = { // [Pfeil runter, Pfeil hoch]
+    unalarmed: ['Unalarmierte zuerst', 'Alarmierte zuerst'],
+    time:      ['Kürzeste Restzeit', 'Längste Restzeit'],
+    credits:   ['Min. Vergütung', 'Max. Vergütung'],
+    distance:  ['Nächste zuerst', 'Weiteste zuerst'],
+  };
+  // Einsätze und Freigaben merken sich Sortierung und Richtung getrennt
+  const sortKeys = shared => shared
+    ? { mode: 'missionSortShared', dir: 'missionSortDirShared' }
+    : { mode: 'missionSort', dir: 'missionSortDir' };
+  const usesSort = mode => settings.missionSort === mode || settings.missionSortShared === mode;
+  const sharedTabOpen = () => !!document.getElementById('missions-container-shared')?.getClientRects().length;
   let ownByMission = new Map();   // Einsatz-ID -> Anzahl eigener Fahrzeuge
   let buildingSpots = [];         // Standorte deiner Wachen (für "Entfernung")
   const firstSeen = new Map(); let seenCounter = 0;
@@ -664,6 +680,9 @@
     #rh-sortbar select { flex:1 1 0; width:0; min-width:0; text-overflow:ellipsis; background:#21242b; color:#fff; border:2px solid #b1b1b1; border-radius:100px;
       padding:2px 10px; font:700 12px Arial, sans-serif; cursor:pointer; outline:none; }
     #rh-sortbar select:focus { border-color:#28a745; }
+    #rh-sortbar button { flex:none; width:26px; height:22px; padding:0; background:#21242b; color:#fff; border:2px solid #b1b1b1;
+      border-radius:100px; font:700 13px Arial, sans-serif; line-height:16px; cursor:pointer; }
+    #rh-sortbar button:disabled { opacity:.35; cursor:default; }
     .rh-mine { display:inline-flex; align-items:center; gap:4px; margin-top:3px; padding:0 7px; border-radius:20px;
       background:#3c414b; color:#fff; font-size:10.5px; font-weight:700; line-height:16px; cursor:default; }
     .rh-mine svg { width:11px; height:11px; }
@@ -675,18 +694,48 @@
   const sortBar = document.createElement('div');
   sortBar.id = 'rh-sortbar';
   sortBar.innerHTML = `<span>Sortieren:</span><select title="Einsatzliste sortieren">
-    ${SORTS.map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}</select>`;
+    ${SORTS.map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}</select><button type="button"></button>`;
   document.querySelector('#missions .panel-headline')?.after(sortBar);
   const sortSelect = sortBar.querySelector('select');
-  sortSelect.addEventListener('change', () => {
-    settings.missionSort = sortSelect.value;
+  const sortDirBtn = sortBar.querySelector('button');
+
+  // Auswahl und Pfeil zeigen die Einstellung des gerade offenen Reiters
+  function updateSortBar() {
+    const k = sortKeys(sharedTabOpen());
+    const mode = settings[k.mode] || 'default';
+    const up = settings[k.dir] === 'desc';
+    for (const o of sortSelect.options) {
+      const text = o.value === mode && SORT_LABELS[mode] ? SORT_LABELS[mode][up ? 1 : 0] : SORTS.find(x => x[0] === o.value)[1];
+      if (o.textContent !== text) o.textContent = text;
+    }
+    if (sortSelect.value !== mode) sortSelect.value = mode;
+    const arrow = up ? '↑' : '↓';
+    if (sortDirBtn.textContent !== arrow) sortDirBtn.textContent = arrow;
+    sortDirBtn.disabled = mode === 'default';
+    sortDirBtn.title = SORT_LABELS[mode] ? `Umstellen auf: ${SORT_LABELS[mode][up ? 0 : 1]}` : '';
+  }
+  function sortChanged() {
     saveSettings();
-    if (settings.missionSort === 'distance' && !buildingSpots.length) loadBuildingSpots();
+    if (usesSort('distance') && !buildingSpots.length) loadBuildingSpots();
+    if (!usesSort('default')) loadOwnVehicles();
     applyMissionSort();
+  }
+  sortSelect.addEventListener('change', () => {
+    const k = sortKeys(sharedTabOpen());
+    settings[k.mode] = sortSelect.value;
+    settings[k.dir] = SORT_DEFAULT_DIR[sortSelect.value];
+    sortChanged();
   });
+  sortDirBtn.addEventListener('click', () => {
+    const k = sortKeys(sharedTabOpen());
+    settings[k.dir] = settings[k.dir] === 'desc' ? 'asc' : 'desc';
+    sortChanged();
+  });
+  // Reiterwechsel: kurz warten, bis das Spiel umgeschaltet hat
+  document.addEventListener('click', () => setTimeout(updateSortBar, 100), true);
 
   async function loadOwnVehicles() {
-    if (!settings.sharedMine && settings.missionSort === 'default') return;
+    if (!settings.sharedMine && settings.missionSort === 'default' && settings.missionSortShared === 'default') return;
     try {
       const list = await fetch('/api/userVehicles').then(r => r.json());
       const map = new Map();
@@ -739,13 +788,22 @@
 
   // Sortiert, indem die Einträge in der passenden Reihenfolge neu angehängt werden.
   // Nur wenn sich die Reihenfolge wirklich ändert – sonst würde jede Änderung eine neue auslösen.
+  // Unbekannte Werte (Infinity) stehen in beiden Richtungen unten
+  function compareSort(a, b, factor) {
+    if (a === b) return 0;
+    if (a === Infinity) return 1;
+    if (b === Infinity) return -1;
+    return (a - b) * factor;
+  }
   function applyMissionSort() {
-    if (sortSelect.value !== (settings.missionSort || 'default')) sortSelect.value = settings.missionSort || 'default';
+    updateSortBar();
     sortBar.style.display = settings.missionSortBar ? '' : 'none';
-    const mode = settings.missionSortBar ? (settings.missionSort || 'default') : 'default';
     const now = Date.now();
     for (const c of missionContainers) {
       const shared = c.id === 'missions-container-shared';
+      const k = sortKeys(shared);
+      const mode = settings.missionSortBar ? (settings[k.mode] || 'default') : 'default';
+      const factor = settings[k.dir] === 'desc' && mode !== 'default' ? -1 : 1;
       // auch verschachtelte Einträge finden (nicht nur direkte Kinder der Liste)
       const items = [...c.querySelectorAll('.mission-list-mission')];
       if (items.length < 2) continue;
@@ -767,7 +825,7 @@
           primary = left > 0 ? left : Infinity;
         } else if (mode === 'credits') {
           const t = missionTypeOf(el);
-          primary = t ? -(t.maxCredits || t.credits || 0) : Infinity;
+          primary = t ? (t.maxCredits || t.credits || 0) : Infinity;
         } else if (mode === 'distance') {
           const pin = el.querySelector('.mapLocate');
           primary = nearestKm(+(live.lat ?? pin?.getAttribute('lat')), +(live.lng ?? pin?.getAttribute('lng')));
@@ -784,7 +842,7 @@
         groups.get(box.parentElement).push(entry);
       }
       for (const [parent, entries] of groups) {
-        const sorted = [...entries].sort((a, b) => (a.k[0] - b.k[0]) || (a.k[1] === b.k[1] ? 0 : a.k[1] < b.k[1] ? -1 : 1) || (a.i - b.i));
+        const sorted = [...entries].sort((a, b) => (a.k[0] - b.k[0]) || compareSort(a.k[1], b.k[1], factor) || (a.i - b.i));
         if (sorted.every((x, i) => x === entries[i])) continue; // schon richtig sortiert
         const frag = document.createDocumentFragment();
         sorted.forEach(x => frag.appendChild(x.box));
@@ -800,7 +858,7 @@
     window.socket?.on('vehicleFMS', () => { clearTimeout(t); t = setTimeout(loadOwnVehicles, 1500); });
   } catch (e) { /* ohne Socket reicht das Intervall */ }
   loadOwnVehicles();
-  if (settings.missionSort === 'distance') loadBuildingSpots();
+  if (usesSort('distance')) loadBuildingSpots();
 
   missionContainers.forEach(c => observe(c, decorateMissions, { attributes: true, attributeFilter: ['finishtime'] }));
   setInterval(tickCountdowns, 1000);
@@ -831,13 +889,13 @@
   // =====================================================================
   // Menü: Symbol in der Kopfleiste + Modulübersicht
   // =====================================================================
-  const VERSION = '0.16.4';
+  const VERSION = '0.17.0';
   const MODULES = [
     ['Leitstelle', [
       ['statusbar',     'Fahrzeug-Statusleiste', 'Zähler S1–S8 über den Wachen, Klick filtert'],
       ['countdown',     'Einsatz-Countdown',     'Restzeit neben laufenden Einsätzen'],
       ['missionInfo',   'Einsatzinfos',          'Vergütung in der Einsatzliste'],
-      ['missionSortBar','Einsatzliste sortieren', 'Unalarmierte zuerst, Restzeit, Vergütung oder Entfernung'],
+      ['missionSortBar','Einsatzliste sortieren', 'Alarmierung, Restzeit, Vergütung oder Entfernung – mit Richtungspfeil'],
       ['sharedMine',    'Eigene Fahrzeuge bei Freigaben', 'Zeigt, wie viele deiner Fahrzeuge bei einer Freigabe sind'],
       ['buildingNotes', 'Wachen-Notizen',        'Eigene Notizen an jeder Wache'],
       ['headerStats',   'Tagesleiste',           'Einsätze, freie Fahrzeuge und Tagesverdienst oben'],
@@ -964,7 +1022,7 @@
     renderHeaderStats();
     renderTabCounters();
     loadOwnVehicles();
-    if (settings.missionSort === 'distance' && !buildingSpots.length) loadBuildingSpots();
+    if (usesSort('distance') && !buildingSpots.length) loadBuildingSpots();
     if (settings.personnel && !buildingInfo.size) loadBuildings(); else decoratePersonnel();
   }
 
