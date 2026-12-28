@@ -531,8 +531,8 @@
   // Namen robust vergleichen: manche Einsatztypen haben im Spiel z. B. ein Leerzeichen am Anfang
   // (" Austritt Kohlenstoffmonoxid") – also Leerzeichen und Groß-/Kleinschreibung angleichen
   const normName = s => String(s || '').normalize('NFC').replace(/\s+/g, ' ').trim().toLowerCase();
-    // Typ eines Einsatzes bestimmen. Verbandseinsätze haben einen frei gewählten Namen,
-  // daher: erst Name, dann Typ-ID aus den Live-Daten, zuletzt aus dem Einsatzfenster (einmalig, wird gemerkt)
+  // Typ eines Einsatzes bestimmen. Verbandseinsätze haben einen frei gewählten Namen,
+  // daher: erst die gemerkte Typ-ID, dann der Name, sonst einmalig das Einsatzfenster lesen
   let missionTypesById = null;
   const TYPEID_KEY = 'resiHelfer.missionTypeIds'; // { einsatzId: typId }
   const typeIdCache = readJSON(TYPEID_KEY, {});
@@ -540,46 +540,49 @@
   const typeIdQueue = [];
   let typeIdBusy = false;
 
+  function saveTypeIds() {
+    const keys = Object.keys(typeIdCache);
+    if (keys.length > 500) keys.slice(0, keys.length - 500).forEach(k => delete typeIdCache[k]);
+    localStorage.setItem(TYPEID_KEY, JSON.stringify(typeIdCache));
+  }
+
   async function drainTypeIds() {
     typeIdBusy = true;
     while (typeIdQueue.length) {
       const id = typeIdQueue.shift();
       try {
-        const html = await fetch('mission/' + id).then(r => r.text());
+        const html = await fetch('/mission/' + id).then(r => r.text());
         const tid = new DOMParser().parseFromString(html, 'text/html')
           .querySelector('.detail-title[missionid]')?.getAttribute('missionid');
-        if (tid) typeIdCache[id] = tid;
-      } catch (e) { /* beim nächsten Laden nochmal */ }
+        if (tid) {
+          typeIdCache[id] = tid;
+          saveTypeIds();
+          decorateMissions(); // sofort anzeigen, nicht erst nach der ganzen Warteschlange
+        } else console.warn('[ReSi-Helfer] Keine Typ-ID im Einsatzfenster', id);
+      } catch (e) { console.warn('[ReSi-Helfer] Einsatzfenster nicht geladen', id, e); }
       await new Promise(r => setTimeout(r, 400)); // Server schonen
     }
-    const keys = Object.keys(typeIdCache);
-    if (keys.length > 500) keys.slice(0, keys.length - 500).forEach(k => delete typeIdCache[k]);
-    localStorage.setItem(TYPEID_KEY, JSON.stringify(typeIdCache));
     typeIdBusy = false;
-    decorateMissions();
   }
 
   function missionTypeOf(el) {
-    const id = el.getAttribute('usermissionid');
-    const byName = missionTypesByName?.get(normName(missionName(el)));
-    if (byName) return byName;
     if (!missionTypesById) return null;
-    const live = window.ControlCenter?.missions?.[id] || {};
-    const direct = live.missionID ?? live.missionTypeID ?? live.missionId ?? live.typeID;
-    const tid = direct != null ? String(direct) : typeIdCache[id];
-    if (tid && missionTypesById.has(tid)) return missionTypesById.get(tid);
+    const id = el.getAttribute('usermissionid');
+    const type = missionTypesById.get(typeIdCache[id]) || missionTypesByName.get(normName(missionName(el)));
+    if (type) return type;
     if (!typeIdFetching.has(id) && el.closest('#missions-container-shared')) {
       typeIdFetching.add(id);
       typeIdQueue.push(id);
       if (!typeIdBusy) drainTypeIds();
     }
     return null;
-  };
+  }
+
   fetch('/api/missions').then(r => r.json()).then(types => {
     missionTypesByName = new Map(Object.values(types).map(t => [normName(t.name), t]));
-    missionTypesById = new Map(Object.values(types).map(t => [String(t.id), t]));   // <-- neu
+    missionTypesById = new Map(Object.values(types).map(t => [String(t.id), t]));
     decorateMissions();
-  });
+  }).catch(e => console.warn('[ReSi-Helfer] Einsatztypen nicht geladen', e));
 
   const kShort = n => n >= 1000
     ? (n / 1000).toLocaleString('de-DE', { maximumFractionDigits: 1 }) + 'k'
@@ -596,8 +599,12 @@
       m.querySelector('.mission-list-text')?.appendChild(info);
     }
     info.dataset.k = type.id;
-    const coins = type.maxCredits > type.credits ? `${kShort(type.credits)}–${kShort(type.maxCredits)}` : kShort(type.credits);
-    info.innerHTML = `<span class="rh-mi-coin" title="Vergütung: ${type.credits} bis ${type.maxCredits} Münzen">◉ ${coins} Münzen</span>`;
+    // Verbandseinsätze bringen 80 % (wie im Einsatz-Check unter "Verband")
+    const shared = !!m.closest('#missions-container-shared');
+    const min = Math.round(type.credits * (shared ? 0.8 : 1));
+    const max = Math.round((type.maxCredits || type.credits) * (shared ? 0.8 : 1));
+    const coins = max > min ? `${kShort(min)}–${kShort(max)}` : kShort(min);
+    info.innerHTML = `<span class="rh-mi-coin" title="${shared ? 'Verbandsvergütung' : 'Vergütung'}: ${min} bis ${max} Münzen">◉ ${coins} Münzen</span>`;
   }
 
   function decorateMissions() {
@@ -813,7 +820,7 @@
   // =====================================================================
   // Menü: Symbol in der Kopfleiste + Modulübersicht
   // =====================================================================
-  const VERSION = '0.16.2';
+  const VERSION = '0.16.3';
   const MODULES = [
     ['Leitstelle', [
       ['statusbar',     'Fahrzeug-Statusleiste', 'Zähler S1–S8 über den Wachen, Klick filtert'],
