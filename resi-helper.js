@@ -39,6 +39,7 @@
     missionSortDir: 'asc',   // asc = Pfeil runter (kleinste zuerst), desc = Pfeil hoch (größte zuerst)
     missionSortShared: 'default', // Freigaben: eigene Auswahl
     missionSortDirShared: 'asc',
+    shareThreshold: 5000,    // ab diesem Betrag lohnt sich eine Freigabe (0 = kein Hinweis)
     sharedMine: true,        // Freigaben: Symbol mit Anzahl eigener alarmierter Fahrzeuge
     sharedEnough: 4,         // ab so vielen eigenen Fahrzeugen gilt eine Freigabe als versorgt
     headerStats: true,       // Statistik-Leiste in der Kopfzeile
@@ -81,6 +82,38 @@
   const RB_KEY = 'resiHelfer.realbau';        // { wachenId: { fahrzeugTypId: soll } }
   const RBN_KEY = 'resiHelfer.realbauNames';  // { wachenId: { fahrzeugTypId: ['Funkrufname', …] } }
   const readJSON = (key, fallback) => { try { return JSON.parse(localStorage.getItem(key) || 'null') ?? fallback; } catch (e) { return fallback; } };
+  // Gelernte Varianten: Lagemeldung + Fahrzeuge vor Ort -> später ausgezahlter Betrag
+  const VAR_KEY = 'resiHelfer.variants';         // { typId: [{ m: meldung, s: vorOrt, coins: [] }] }
+  const VARP_KEY = 'resiHelfer.variantsPending'; // { einsatzId: { type, name, finish, gone, obs: [{ m, s }] } }
+
+  function variantObserve(missionId, type, name, finish, m, sig) {
+    const pending = readJSON(VARP_KEY, {});
+    const p = pending[missionId] ||= { type, name, finish: null, obs: [] };
+    if (finish) p.finish = finish;
+    if (p.obs.some(o => o.m === m && o.s === sig)) return;
+    p.obs.push({ m, s: sig });
+    localStorage.setItem(VARP_KEY, JSON.stringify(pending));
+  }
+
+  // exact = gleiche Meldung und gleiche Fahrzeuge vor Ort, sonst nur gleiche Meldung
+  function variantLookup(type, obs) {
+    const known = readJSON(VAR_KEY, {})[type] || [];
+    const find = test => [...new Set(known.filter(k => obs.some(o => test(k, o))).flatMap(k => k.coins))].sort((a, b) => b - a);
+    const exact = find((k, o) => k.m === o.m && k.s === o.s);
+    return exact.length ? { exact: true, coins: exact } : { exact: false, coins: find((k, o) => k.m === o.m) };
+  }
+
+  function variantStore(p, coins) {
+    const all = readJSON(VAR_KEY, {});
+    const list = all[p.type] ||= [];
+    for (const o of p.obs) {
+      let k = list.find(x => x.m === o.m && x.s === o.s);
+      if (!k) list.push(k = { m: o.m, s: o.s, coins: [] });
+      if (!k.coins.includes(coins)) k.coins.push(coins);
+    }
+    localStorage.setItem(VAR_KEY, JSON.stringify(all));
+  }
+
 
   // Fahrzeugkatalog aus dem Shop einer Wache (nur lesen), je Gebäudetyp einen Tag zwischengespeichert
   async function shopCatalog(buildingId, buildingType, force) {
@@ -889,7 +922,7 @@
   // =====================================================================
   // Menü: Symbol in der Kopfleiste + Modulübersicht
   // =====================================================================
-  const VERSION = '0.17.0';
+  const VERSION = '0.18.0';
   const MODULES = [
     ['Leitstelle', [
       ['statusbar',     'Fahrzeug-Statusleiste', 'Zähler S1–S8 über den Wachen, Klick filtert'],
@@ -2059,6 +2092,9 @@
         </div></div>
 
         <div class="rh-cc-sec"><h3>${secIcon('listBar')} Einsatzfenster</h3><div class="rh-cc-rows">
+          <div class="rh-cc-row"><div class="rh-cc-lbl"><b>Freigabe lohnt sich ab</b>
+            <small>Hinweis im Einsatz-Check, gemessen an der vollen Vergütung (0 = aus)</small></div>
+            ${num('shareThreshold', 0, 200000, 500, 'Münzen')}</div>
           <div class="rh-cc-row"><div class="rh-cc-lbl"><b>Umkreis der Fahrzeugliste</b><small>Fahrzeuge weiter weg ausblenden (0 = alle zeigen)</small></div>
             ${num('listMaxKm', 0, 30, 1, 'km')}</div>
           ${sw('listOnlyNeeded', 'Nur benötigte Fahrzeuge', 'Voreinstellung für „Nur benötigte“')}
@@ -2160,6 +2196,39 @@
       .finally(() => { txLoading = null; txProgress = ''; renderCenterIfStats(); });
     return txLoading;
   }
+
+  // ---------- Varianten: Betrag beendeter Einsätze aus dem Münzverlauf lernen ----------
+  let variantBusy = false;
+  async function learnVariants() {
+    if (variantBusy || !window.ControlCenter?.missions) return;
+    const live = window.ControlCenter.missions;
+    let pending = readJSON(VARP_KEY, {});
+    const ids = Object.keys(pending);
+    if (!ids.length || !Object.keys(live).length) return;
+    ids.forEach(id => {
+      if (live[id]) { if (live[id].finishTime) pending[id].finish = live[id].finishTime; delete pending[id].gone; }
+      else pending[id].gone ||= Date.now();
+    });
+    localStorage.setItem(VARP_KEY, JSON.stringify(pending));
+    const done = ids.filter(id => pending[id].gone);
+    if (!done.length) return;
+    variantBusy = true;
+    try {
+      await loadTx();
+      pending = readJSON(VARP_KEY, {});
+      for (const id of done) {
+        const p = pending[id];
+        if (!p?.gone) continue;
+        const end = Date.parse(p.finish) || p.gone;
+        const hits = tx.rows.filter(r => r[2].match(MISSION_RE)?.[1] === p.name && Math.abs(r[0] - end) <= 180000);
+        // nur lernen, wenn die Buchung eindeutig ist
+        if (hits.length === 1) variantStore(p, hits[0][1]);
+        if (hits.length || Date.now() - p.gone > 600000) delete pending[id];
+      }
+      localStorage.setItem(VARP_KEY, JSON.stringify(pending));
+    } finally { variantBusy = false; }
+  }
+  setInterval(learnVariants, 30000);
 
   // ---------- Zeiträume ----------
   const DAY = 86400000;
@@ -3014,6 +3083,32 @@
       return parts.join(' · ').replace(/^Es fehlen noch:\s*/i, 'es fehlen noch ');
     }
 
+    // Merkt sich die Lagemeldung eigener Einsätze und gibt den Freigabe-Hinweis zurück
+    function variantHint(gameMissing) {
+      let live = null;
+      try { live = window.top.ControlCenter?.missions?.[missionId] || null; } catch (e) { /* eigener Tab */ }
+      const type = String(missionType.id);
+      const sig = [...ownVehicles.values()].filter(v => String(v.userMissionID) === missionId && v.fms === 4)
+        .map(v => v.vehicleID).sort((a, b) => a - b).join(',');
+      const now = gameMissing && sig ? { m: gameMissing, s: sig } : null;
+      if (now && live && !live.isShared) variantObserve(missionId, type, live.missionName, live.finishTime, now.m, now.s);
+
+      const limit = +settings.shareThreshold || 0;
+      if (!limit) return '';
+      const obs = [...(readJSON(VARP_KEY, {})[missionId]?.obs || []), ...(now ? [now] : [])];
+      const found = variantLookup(type, obs);
+      const min = missionType.credits, max = missionType.maxCredits || min;
+      const verdict = v => v >= limit ? 'Freigabe lohnt sich' : 'unter deiner Schwelle';
+      if (found.coins.length) {
+        const [best, ...rest] = found.coins;
+        return `${found.exact ? 'Vermutlich' : 'Möglich'} <b>${fmt(best)} Münzen</b> · ${verdict(best)}` +
+          (rest.length ? ` (auch schon ${rest.map(fmt).join(', ')})` : '');
+      }
+      if (min >= limit) return '<b>Freigabe lohnt sich</b> · schon die Mindestvergütung reicht';
+      if (max < limit) return `<b>Unter deiner Schwelle</b> · höchstens ${fmt(max)} Münzen`;
+      return `Variante noch unbekannt · ${fmt(min)} – ${fmt(max)} Münzen`;
+    }
+
     function renderBox(reqs) {
       if (!settings.missionBox || !missionType) { box.style.display = 'none'; return; }
       box.style.display = '';
@@ -3023,6 +3118,7 @@
       const pendingSel = reqs.some(r => r.selected > 0);
       // Meldung des Spiels nach der Lagemeldung (berücksichtigt Variationen) hat Vorrang
       const gameMissing = gameMissingText();
+      const hint = variantHint(gameMissing);
 
       let state, stateText;
       if (gameMissing || missingCount) { state = 'bad'; stateText = 'Unvollständig'; }
@@ -3069,6 +3165,7 @@
               </div>`).join('') || '<div class="rh-req"><span class="rh-name">Keine Angaben zum Einsatz</span></div>'}
           </div>
           ${gameMissing ? `<div class="rh-note"><span>⚠</span><span>Lagemeldung: ${gameMissing}</span></div>` : ''}
+          ${hint ? `<div class="rh-note"><span>◉</span><span>${hint}</span></div>` : ''}
           <div class="rh-stats">
             <span>Vergütung <b>${range(missionType.credits, missionType.maxCredits)}</b></span>
             <span>Verband <b>${range(Math.round(missionType.credits * 0.8), Math.round(missionType.maxCredits * 0.8))}</b></span>
