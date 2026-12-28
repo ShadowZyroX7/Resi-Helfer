@@ -47,6 +47,7 @@ Alle Funktionen lassen sich einzeln an- und ausschalten. Dafür gibt es links ne
 - **Töne** (ein Modul, einzeln unter Einstellungen › Töne): Sprechwunsch (S5) und neuer Anruf, mit Lautstärke und Probehören. Dazu blinkender Tab-Titel und Desktop-Benachrichtigung.
 
 **Einsatzfenster**
+- **Freigabe-Hinweis:** Das Skript merkt sich bei eigenen Einsätzen Lagemeldung und Fahrzeuge vor Ort und lernt aus dem Münzverlauf, was die Variante gebracht hat. Ab welchem Betrag sich eine Freigabe lohnt, stellst du selbst ein.
 - **Einsatz-Check:** Benötigte Fahrzeuge, was schon vor Ort, unterwegs oder ausgewählt ist, dazu Vergütung und Dauer.
 - **Listenfilter:** „Nur benötigte“ und ein Umkreis in km.
 - **Hotkeys (frei belegbar):** Alarmieren, Freigeben, Anlegen, mit Zusatztaste jeweils auch „& Schließen“ bzw. „& öffnen“. Mit **A** / **D** springst du zum vorherigen bzw. nächsten Einsatz, mit **Alt+Enter** alarmierst du und springst danach zum nächsten Einsatz.
