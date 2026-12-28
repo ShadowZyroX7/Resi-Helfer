@@ -18,7 +18,7 @@ Alle Funktionen lassen sich einzeln an- und ausschalten. Dafür gibt es links ne
 - **Fahrzeug-Statusleiste:** Zähler S1–S8 über den Wachen. Ein Klick filtert die Wachenliste nach diesem Status.
 - **Einsatz-Countdown:** Restzeit neben laufenden Einsätzen.
 - **Einsatzinfos:** Mögliche Vergütung direkt in der Einsatzliste.
-- **Einsatzliste sortieren:** Wie im Spiel, unalarmierte zuerst, nach Restzeit, bestmöglicher Vergütung oder Entfernung zur nächsten eigenen Wache.
+- **Einsatzliste sortieren:** Wie im Spiel, nach Alarmierung, Restzeit, Vergütung oder Entfernung zur nächsten eigenen Wache. Der Pfeil dreht die Richtung um. Einsätze und Freigaben merken sich ihre Sortierung getrennt.
 - **Eigene Fahrzeuge bei Freigaben:** Ein Symbol zeigt, wie viele deiner Fahrzeuge bei einer Verbandsfreigabe sind. Ab einer einstellbaren Anzahl gilt sie als versorgt (grün) und rutscht ans Ende der Liste.
 - **Ankunftszeit (ETA):** An jedem fahrenden eigenen Fahrzeug in der Wachenliste steht die Restfahrzeit. Gelb heißt Anfahrt zum Einsatz, pink Transport, grau Rückfahrt zur Wache. Die Uhrzeit der Ankunft zeigt der Tooltip. Im Einsatzfenster steht sie bei „Fahrzeuge auf Anfahrt“. Die Zeit stammt aus der Route, die das Spiel auf der Karte abfährt.
 - **Wachen-Notizen:** Eigene Notizen an jeder Wache.
