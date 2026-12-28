@@ -746,7 +746,8 @@
     const now = Date.now();
     for (const c of missionContainers) {
       const shared = c.id === 'missions-container-shared';
-      const items = [...c.children].filter(el => el.classList.contains('mission-list-mission'));
+      // auch verschachtelte Einträge finden (nicht nur direkte Kinder der Liste)
+      const items = [...c.querySelectorAll('.mission-list-mission')];
       if (items.length < 2) continue;
       // Reihenfolge des Spiels merken (wann wir einen Einsatz zuerst gesehen haben) – für 'Wie im Spiel' und Gleichstand
       items.forEach(el => { const id = el.getAttribute('usermissionid'); if (!firstSeen.has(id)) firstSeen.set(id, seenCounter++); });
@@ -773,12 +774,22 @@
         }
         return [enough, primary];
       };
-      const keyed = items.map(el => ({ el, i: firstSeen.get(el.getAttribute('usermissionid')), k: keyOf(el) }));
-      keyed.sort((a, b) => (a.k[0] - b.k[0]) || (a.k[1] === b.k[1] ? 0 : a.k[1] < b.k[1] ? -1 : 1) || (a.i - b.i));
-      if (keyed.every((x, i) => x.el === items[i])) continue; // schon richtig sortiert
-      const frag = document.createDocumentFragment();
-      keyed.forEach(x => frag.appendChild(x.el));
-      c.appendChild(frag);
+      // Verschoben wird die äußerste Hülle, die nur diesen einen Einsatz enthält; sortiert wird je Elternelement
+      const groups = new Map();
+      for (const el of items) {
+        let box = el;
+        while (box.parentElement !== c && box.parentElement.querySelectorAll('.mission-list-mission').length === 1) box = box.parentElement;
+        const entry = { box, i: firstSeen.get(el.getAttribute('usermissionid')), k: keyOf(el) };
+        if (!groups.has(box.parentElement)) groups.set(box.parentElement, []);
+        groups.get(box.parentElement).push(entry);
+      }
+      for (const [parent, entries] of groups) {
+        const sorted = [...entries].sort((a, b) => (a.k[0] - b.k[0]) || (a.k[1] === b.k[1] ? 0 : a.k[1] < b.k[1] ? -1 : 1) || (a.i - b.i));
+        if (sorted.every((x, i) => x === entries[i])) continue; // schon richtig sortiert
+        const frag = document.createDocumentFragment();
+        sorted.forEach(x => frag.appendChild(x.box));
+        parent.appendChild(frag);
+      }
     }
   }
 
@@ -820,7 +831,7 @@
   // =====================================================================
   // Menü: Symbol in der Kopfleiste + Modulübersicht
   // =====================================================================
-  const VERSION = '0.16.3';
+  const VERSION = '0.16.4';
   const MODULES = [
     ['Leitstelle', [
       ['statusbar',     'Fahrzeug-Statusleiste', 'Zähler S1–S8 über den Wachen, Klick filtert'],
