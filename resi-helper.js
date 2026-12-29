@@ -42,7 +42,6 @@
     shareThreshold: 5000,    // ab diesem Betrag lohnt sich eine Freigabe (0 = kein Hinweis)
     sharedMine: true,        // Freigaben: Symbol mit Anzahl eigener alarmierter Fahrzeuge
     variantCheck: true,      // Kontrollzentrum: Varianten-Checker
-    canServe: true,          // Einsatzliste: reichen die freien Fahrzeuge für die Mindestanforderung?
     sharedEnough: 4,         // ab so vielen eigenen Fahrzeugen gilt eine Freigabe als versorgt
     headerStats: true,       // Statistik-Leiste in der Kopfzeile
     vehicleUtil: true,       // Fahrzeug-Auslastung erfassen (Statistik)
@@ -645,62 +644,6 @@
     info.innerHTML = `<span class="rh-mi-coin" title="${shared ? 'Verbandsvergütung' : 'Vergütung'}: ${min} bis ${max} Münzen">◉ ${coins} Münzen</span>`;
   }
 
-  let ownVehicleList = null;   // alle eigenen Fahrzeuge (für "Kann ich den bedienen?")
-  let serveCategories = null;  // Fahrzeugkategorien des Spiels
-  (async () => {
-    try {
-      serveCategories = typeof vehicleCategories !== 'undefined' ? vehicleCategories
-        : await fetch('/api/vehicleCategories').then(r => r.json());
-      decorateMissions();
-    } catch (e) { console.warn('[ReSi-Helfer] Fahrzeugkategorien nicht geladen', e); }
-  })();
-
-  // Was fehlt für die Mindestanforderung? Zählt freie Fahrzeuge (Status 1/2) und die schon zu diesem Einsatz geschickten
-  function missingFor(type, missionId) {
-    const expand = cat => {
-      const out = new Set(), todo = [cat];
-      while (todo.length) {
-        const c = todo.pop();
-        if (out.has(c)) continue;
-        out.add(c);
-        todo.push(...(serveCategories[c]?.roles || []));
-      }
-      return out;
-    };
-    const pool = ownVehicleList
-      .filter(v => String(v.userMissionID) === missionId || (!v.userMissionID && (v.fms === 1 || v.fms === 2)))
-      .map(v => Object.keys(serveCategories).filter(k => (serveCategories[k].ids || []).includes(v.vehicleID)));
-    const used = new Set(), missing = [];
-    Object.entries(type.neededVehicles || {})
-      .map(([cat, count]) => ({ cat, count, ok: expand(cat) }))
-      .sort((a, b) => a.ok.size - b.ok.size) // spezielle Anforderungen zuerst
-      .forEach(r => {
-        let open = r.count;
-        pool.forEach((cats, i) => {
-          if (open && !used.has(i) && cats.some(c => r.ok.has(c))) { used.add(i); open--; }
-        });
-        if (open) missing.push(`${open}× ${serveCategories[r.cat]?.name || r.cat}`);
-      });
-    return missing;
-  }
-
-  function renderServe(m) {
-    let chip = m.querySelector('.rh-serve');
-    const type = settings.canServe && serveCategories && ownVehicleList && missionTypeOf(m);
-    if (!type || !Object.keys(type.neededVehicles || {}).length) { chip?.remove(); return; }
-    const missing = missingFor(type, m.getAttribute('usermissionid'));
-    const key = missing.join(', ');
-    if (chip?.dataset.k === key) return;
-    if (!chip) {
-      chip = document.createElement('span');
-      m.querySelector('.mission-list-text')?.appendChild(chip);
-    }
-    chip.className = 'rh-serve' + (missing.length ? ' rh-serve-no' : '');
-    chip.dataset.k = key;
-    chip.title = missing.length ? `Für die Mindestanforderung fehlen frei: ${key}` : 'Freie Fahrzeuge reichen für die Mindestanforderung';
-    chip.textContent = missing.length ? '✗ Fahrzeuge fehlen' : '✓ bedienbar';
-  }
-
   function decorateMissions() {
     for (const c of missionContainers) {
       for (const m of c.querySelectorAll('.mission-list-mission')) {
@@ -712,7 +655,6 @@
         }
         renderMissionInfo(m);
         renderMine(m);
-        renderServe(m);
       }
     }
     tickCountdowns();
@@ -779,9 +721,6 @@
       background:#3c414b; color:#fff; font-size:10.5px; font-weight:700; line-height:16px; cursor:default; }
     .rh-mine svg { width:11px; height:11px; }
     .rh-mine.rh-enough { background:#28a745; }
-    .rh-serve { display:inline-block; margin:3px 4px 0 0; padding:0 7px; border-radius:20px; background:#28a745; color:#fff;
-      font-size:10.5px; font-weight:700; line-height:16px; cursor:default; }
-    .rh-serve.rh-serve-no { background:#a83232; }
   `;
   document.head.appendChild(sortCss);
 
@@ -830,13 +769,12 @@
   document.addEventListener('click', () => setTimeout(updateSortBar, 100), true);
 
   async function loadOwnVehicles() {
-    if (!settings.canServe && !settings.sharedMine && settings.missionSort === 'default' && settings.missionSortShared === 'default') return;
+    if (!settings.sharedMine && settings.missionSort === 'default' && settings.missionSortShared === 'default') return;
     try {
       const list = await fetch('/api/userVehicles').then(r => r.json());
       const map = new Map();
       list.forEach(v => { if (v.userMissionID) map.set(String(v.userMissionID), (map.get(String(v.userMissionID)) || 0) + 1); });
       ownByMission = map;
-      ownVehicleList = list;
       decorateMissions();
     } catch (e) { console.warn('[ReSi-Helfer] userVehicles fehlgeschlagen', e); }
   }
@@ -985,7 +923,7 @@
   // =====================================================================
   // Menü: Symbol in der Kopfleiste + Modulübersicht
   // =====================================================================
-  const VERSION = '0.21.0';
+  const VERSION = '0.22.0';
   const MODULES = [
     ['Leitstelle', [
       ['statusbar',     'Fahrzeug-Statusleiste', 'Zähler S1–S8 über den Wachen, Klick filtert'],
@@ -993,7 +931,6 @@
       ['missionInfo',   'Einsatzinfos',          'Vergütung in der Einsatzliste'],
       ['missionSortBar','Einsatzliste sortieren', 'Alarmierung, Restzeit, Vergütung oder Entfernung – mit Richtungspfeil'],
       ['variantCheck',  'Varianten-Checker', 'Seite im Kontrollzentrum: große Varianten gegen deinen Fuhrpark prüfen'],
-      ['canServe',      'Kann ich den bedienen?', 'Zeigt, ob deine freien Fahrzeuge für die Mindestanforderung reichen'],
       ['sharedMine',    'Eigene Fahrzeuge bei Freigaben', 'Zeigt, wie viele deiner Fahrzeuge bei einer Freigabe sind'],
       ['buildingNotes', 'Wachen-Notizen',        'Eigene Notizen an jeder Wache'],
       ['headerStats',   'Tagesleiste',           'Einsätze, freie Fahrzeuge und Tagesverdienst oben'],
@@ -1048,11 +985,6 @@
     #rh-menu .rh-m-ver { margin-left:auto; align-self:flex-start; font-size:10px; padding:2px 7px; border-radius:999px;
       background:rgba(255,255,255,.07); color:#adb5bd; font-variant-numeric:tabular-nums; }
     #rh-menu .rh-m-scroll { max-height:52vh; overflow:auto; padding:4px 0 6px; }
-    #rh-menu .rh-m-links { display:flex; gap:6px; padding:12px 14px 14px; }
-    #rh-menu .rh-m-links button { flex:1; display:flex; align-items:center; justify-content:center; gap:6px; cursor:pointer;
-      border:1px solid rgba(255,255,255,.14); background:transparent; color:#dee2e6; border-radius:8px; padding:6px 0; font-size:12px; }
-    #rh-menu .rh-m-links button:hover { border-color:#28a745; color:#fff; }
-    #rh-menu .rh-m-links span { color:#28a745; }
     /* ---- Rettungssimulator-Design ---- */
     #rh-navbtn:hover, #rh-navbtn.rh-open { color:#fff; }
     #rh-menu { background:#282c35; border:0; border-radius:15px; box-shadow:0 3px 3px rgba(0,0,0,.13), 0 12px 34px rgba(0,0,0,.45); font-family:"Segoe UI", sans-serif; }
@@ -1060,17 +992,20 @@
     #rh-menu .rh-m-logo { background:rgba(0,0,0,.22); color:#fff; border-radius:100px; }
     #rh-menu .rh-m-sub { color:rgba(255,255,255,.82); }
     #rh-menu .rh-m-ver { background:rgba(0,0,0,.25); color:#fff; }
-    #rh-menu .rh-m-links { padding:14px; }
-    #rh-menu .rh-m-links button { border:2px solid #b1b1b1; background:transparent; color:#b1b1b1; border-radius:100px; font:700 12px Arial, sans-serif; padding:6px 0; }
-    #rh-menu .rh-m-links button:hover { border-color:#fff; color:#fff; }
-    #rh-menu .rh-m-links span { color:inherit; }
-    #rh-menu .rh-m-links { flex-wrap:wrap; }
-    #rh-menu .rh-m-links button { flex:1 1 calc(50% - 6px); }
 
     /* ---- Update-Hinweis ---- */
     #rh-navbtn .rh-upd-badge { display:none; position:absolute; top:-7px; right:-14px; background:#28a745; color:#fff;
       border-radius:20px; padding:.9px 4.5px; font:700 9px/1.25 Arial, sans-serif; }
     #rh-navbtn.rh-upd .rh-upd-badge { display:block; }
+    #rh-menu .rh-m-pages { display:flex; flex-direction:column; padding:6px; max-height:65vh; overflow:auto; }
+    #rh-menu .rh-m-pages button { display:flex; align-items:center; gap:12px; width:100%; padding:8px 10px; background:transparent; border:0;
+      border-radius:10px; color:#dee2e6; text-align:left; cursor:pointer; }
+    #rh-menu .rh-m-pages button:hover, #rh-menu .rh-m-pages button:focus-visible { background:rgba(255,255,255,.08); }
+    #rh-menu .rh-m-pages svg { flex:none; width:18px; height:18px; color:#28a745; }
+    #rh-menu .rh-m-pages span { flex:1; min-width:0; }
+    #rh-menu .rh-m-pages b { display:block; font-size:13px; color:#fff; }
+    #rh-menu .rh-m-pages small { display:block; font-size:11px; color:#adb5bd; }
+    #rh-menu .rh-m-pages i { font-style:normal; color:#6c757d; font-size:16px; }
     #rh-menu .rh-m-update { display:flex; align-items:center; gap:10px; margin:14px 14px 0; padding:10px 12px;
       background:#21242b; border-radius:12.5px; box-shadow:inset 3px 0 0 #28a745; }
     #rh-menu .rh-m-update div { flex:1; min-width:0; }
@@ -1137,13 +1072,22 @@
         <div><b>Update verfügbar</b><small>v${VERSION} → v${latestVersion}</small></div>
         <button data-update>Installieren</button>
       </div>` : ''}
-      <div class="rh-m-links">
-        <button data-open="modules"><span>▦</span> Module</button>
-        <button data-open="stats"><span>▥</span> Statistik</button>
-        <button data-open="realbau"><span>⌂</span> Realbau</button>
-        <button data-open="settings"><span>⚙</span> Einstellungen</button>
+      <div class="rh-m-pages">
+        ${ccPages().filter(([key]) => key !== 'variants' || settings.variantCheck).map(([key, name, desc, icon]) => `
+          <button type="button" data-open="${key}">${icon}<span><b>${name}</b><small>${desc}</small></span><i>›</i></button>`).join('')}
       </div>`;
   }
+
+  // Alle Seiten des Kontrollzentrums – Menü und Seitenleiste nutzen dieselbe Liste.
+  // Als Funktion, weil die Symbole erst weiter unten definiert sind.
+  const ccPages = () => [
+    ['modules',  'Module',        'Funktionen an- und ausschalten', GRID_ICON],
+    ['stats',    'Statistik',     'Verdienst und Einsätze',         STATS_ICON],
+    ['fleet',    'Fuhrpark',      'Deine Fahrzeuge im Überblick',   FLEET_ICON],
+    ['variants', 'Varianten',     'Was schafft dein Fuhrpark?',     VARIANT_ICON],
+    ['realbau',  'Realbau',       'Wachen nach Vorbild planen',     REALBAU_ICON],
+    ['settings', 'Einstellungen', 'Werte, Sicherung, Zurücksetzen', SETTINGS_ICON],
+  ];
 
   function closeMenu() {
     document.getElementById('rh-menu')?.remove();
@@ -1636,7 +1580,6 @@
     listBar:       '<path d="M3 5h18l-7 8v6l-4-2v-4z"/>',
     missionSortBar:'<path d="M7 4v16M3 16l4 4 4-4M17 20V4M13 8l4-4 4 4"/>',
     variantCheck:  '<path d="M9 6h11M9 12h11M9 18h11M4 6h1M4 12h1M4 18h1"/>',
-    canServe:      '<path d="M4 12l5 5L20 6"/>',
     sharedMine:    '<path d="M3 16V8h11v8M14 11h4l3 3v2h-7"/><circle cx="7" cy="17" r="2"/><circle cx="17" cy="17" r="2"/><path d="M5 5h4"/>',
     tabCounters:   '<rect x="3" y="7" width="18" height="13" rx="2"/><path d="M3 11h18M9 7V4h6v3"/>',
     personnelMulti:'<rect x="3" y="4" width="6" height="6" rx="1"/><path d="M4.5 7l1 1 2-2"/><rect x="3" y="14" width="6" height="6" rx="1"/><path d="M4.5 17l1 1 2-2M12 7h9M12 17h9"/>',
@@ -1894,6 +1837,7 @@
   const REALBAU_ICON = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21V9l9-6 9 6v12"/><path d="M9 21v-6h6v6"/></svg>';
   const STATS_ICON = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20V12M10 20V6M16 20v-9M22 20H2"/></svg>';
   const FLEET_ICON = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 16V7h13v9M14 10h4l4 4v2h-8"/><circle cx="6" cy="17.5" r="2"/><circle cx="17" cy="17.5" r="2"/></svg>';
+  const VARIANT_ICON = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6h11M9 12h11M9 18h11M4 6h1M4 12h1M4 18h1"/></svg>';
   const GRID_ICON = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>';
   const secIcon = k => `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">${MOD_ICONS[k]}</svg>`;
 
@@ -2289,12 +2233,8 @@ VU mit LKW (LKW frontal gegen LKW),6.200,6,,,,2,,,1,2,,,,,1,,,,,,,4
       <div class="rh-cc-win" role="dialog" aria-label="ReSi-Helfer Kontrollzentrum">
         <aside class="rh-cc-side">
           <div class="rh-cc-brand"><div class="rh-cc-logo">${ICON}</div><div><b>ReSi-Helfer</b><small>Kontrollzentrum</small></div></div>
-          <div class="rh-cc-nav" data-page="modules">${GRID_ICON}<span>Module</span><span class="rh-cc-count"></span></div>
-          <div class="rh-cc-nav" data-page="stats">${STATS_ICON}<span>Statistik</span></div>
-          <div class="rh-cc-nav" data-page="fleet">${FLEET_ICON}<span>Fuhrpark</span></div>
-          <div class="rh-cc-nav" data-page="variants">${STATS_ICON}<span>Varianten</span></div>
-          <div class="rh-cc-nav" data-page="realbau">${REALBAU_ICON}<span>Realbau</span></div>
-          <div class="rh-cc-nav" data-page="settings">${SETTINGS_ICON}<span>Einstellungen</span></div>
+          ${ccPages().map(([key, name, , icon]) => `<div class="rh-cc-nav" data-page="${key}">${icon}<span>${name}</span>${
+            key === 'modules' ? '<span class="rh-cc-count"></span>' : ''}</div>`).join('')}
           <div class="rh-cc-sidefoot"><div class="rh-cc-updbox"></div><div class="rh-cc-active"></div><div class="rh-cc-meter"><i></i></div>Version ${VERSION}</div>
         </aside>
         <section class="rh-cc-main">
@@ -2334,7 +2274,7 @@ VU mit LKW (LKW frontal gegen LKW),6.200,6,,,,2,,,1,2,,,,,1,,,,,,,4
     const scroll = body.scrollTop;
 
     const variantNav = cc.querySelector('[data-page="variants"]');
-    variantNav.style.display = settings.variantCheck ? '' : 'none';
+    if (variantNav) variantNav.style.display = settings.variantCheck ? '' : 'none';
     if (ccPage === 'variants' && !settings.variantCheck) ccPage = 'modules';
 
     if (ccPage === 'variants') {
