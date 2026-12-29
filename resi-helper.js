@@ -985,7 +985,7 @@
   // =====================================================================
   // Menü: Symbol in der Kopfleiste + Modulübersicht
   // =====================================================================
-  const VERSION = '0.20.0';
+  const VERSION = '0.21.0';
   const MODULES = [
     ['Leitstelle', [
       ['statusbar',     'Fahrzeug-Statusleiste', 'Zähler S1–S8 über den Wachen, Klick filtert'],
@@ -2229,9 +2229,20 @@ VU mit LKW (LKW frontal gegen LKW),6.200,6,,,,2,,,1,2,,,,,1,,,,,,,4
     if (!vcData) return `<div class="rh-st-loading">${vcError || 'Lade Fuhrpark …'}</div>`;
     const { counts, cats } = vcData;
     const label = c => cats[c]?.readableShortName || c;
-    const inventory = Object.entries(cats)
-      .map(([, c]) => [c.readableShortName, (c.ids || []).reduce((s, id) => s + (counts[id] || 0), 0)])
-      .filter(x => x[1]).map(([n, v]) => `<span class="rh-vc-veh">${n} <b>${v}</b></span>`).join('');
+    // Fuhrpark nach Bereichen, je Bereich alphabetisch
+    const owned = Object.entries(cats)
+      .map(([key, c]) => ({ key, c, n: (c.ids || []).reduce((sum, id) => sum + (counts[id] || 0), 0) }))
+      .filter(x => x.n)
+      .sort((a, b) => String(a.c.readableShortName).localeCompare(String(b.c.readableShortName), 'de', { numeric: true }));
+    const groupOf = x => x.key.startsWith('ab_') ? 'Abrollbehälter'
+      : x.c.organisationID === 2 ? 'Rettungsdienst' : x.c.organisationID === 3 ? 'Polizei' : 'Feuerwehr';
+    const inventory = ['Feuerwehr', 'Abrollbehälter', 'Rettungsdienst', 'Polizei'].map(g => {
+      const list = owned.filter(x => groupOf(x) === g);
+      if (!list.length) return '';
+      return `<div class="rh-vc-group"><h4>${g}<small>${list.reduce((sum, x) => sum + x.n, 0)}</small></h4><div class="rh-vc-grid">
+        ${list.map(x => `<div class="rh-vc-veh" title="${x.c.name || ''}"><span>${x.c.readableShortName}</span><b>${x.n}</b></div>`).join('')}
+      </div></div>`;
+    }).join('');
     const rows = BRV_DATA.map(v => ({ ...v, missing: variantMissing(v.need, counts, cats) }));
     const done = rows.filter(r => !r.missing.length).length;
     const shown = rows.filter(r => vcFilter === 'all' || (vcFilter === 'ok') === !r.missing.length);
@@ -2252,8 +2263,11 @@ VU mit LKW (LKW frontal gegen LKW),6.200,6,,,,2,,,1,2,,,,,1,,,,,,,4
 
   const variantCss = document.createElement('style');
   variantCss.textContent = `
-    .rh-vc-inv { display:flex; flex-wrap:wrap; gap:4px; margin:8px 0; }
-    .rh-vc-veh { background:#3c414b; color:#dee2e6; border-radius:20px; padding:1px 9px; font-size:11px; }
+    .rh-vc-inv { margin:10px 0; }
+    .rh-vc-group h4 { display:flex; justify-content:space-between; margin:10px 0 5px; padding-bottom:3px; border-bottom:1px solid rgba(255,255,255,.12); color:#fff; font-size:12px; }
+    .rh-vc-group h4 small { color:#adb5bd; }
+    .rh-vc-grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(125px, 1fr)); gap:4px; }
+    .rh-vc-veh { display:flex; justify-content:space-between; gap:6px; background:#3c414b; color:#dee2e6; border-radius:6px; padding:4px 9px; font-size:12px; }
     .rh-vc-note { color:#b1b1b1; font-size:11px; }
     .rh-vc-row { display:flex; gap:10px; padding:6px 10px; margin-bottom:4px; border-radius:8px; border-left:4px solid #28a745; background:rgba(255,255,255,.04); color:#dee2e6; }
     .rh-vc-row.rh-vc-no { border-left-color:#a83232; }
