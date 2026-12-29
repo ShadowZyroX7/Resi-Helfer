@@ -16,6 +16,7 @@ Alle Funktionen lassen sich einzeln an- und ausschalten. Dafür gibt es links ne
 
 **Leitstelle**
 - **Fahrzeug-Statusleiste:** Zähler S1–S8 über den Wachen. Ein Klick filtert die Wachenliste nach diesem Status.
+- **Einsatz-Tempo:** Über der Einsatzliste stellst du mit einem Klick um, wie oft neue Einsätze kommen (Pause, 30 s, 1 min …). Die Stufen liest das Skript aus dem Spiel.
 - **Einsatz-Countdown:** Restzeit neben laufenden Einsätzen.
 - **Einsatzinfos:** Mögliche Vergütung direkt in der Einsatzliste.
 - **Einsatzliste sortieren:** Wie im Spiel, nach Alarmierung, Restzeit, Vergütung oder Entfernung zur nächsten eigenen Wache. Der Pfeil dreht die Richtung um. Einsätze und Freigaben merken sich ihre Sortierung getrennt.
@@ -37,6 +38,12 @@ Alle Funktionen lassen sich einzeln an- und ausschalten. Dafür gibt es links ne
 
 **Varianten-Checker**
 - Große Einsatzvarianten mit Verdienst und Anforderungen, abgeglichen mit deinem Fuhrpark. Daten aus dem BRV Verdienst-Helfer des Bayerischen ReSi Verbunds (Stand 22.01.2026), mit Einverständnis.
+
+**Freischalt-Planer**
+- Vergleicht alle Einsätze (und die großen Varianten) mit deinem Fuhrpark und dem Realbau: Was ist schon machbar, was wird durch geplante Fahrzeuge machbar, und was ist noch nicht geplant?
+- **Nächster bester Schritt:** die Käufe mit dem besten Verhältnis aus Verdienst der freigeschalteten Einsätze und Kosten (inklusive Ausbau und Neubau), samt Wache.
+- Fehlt ein Fahrzeug im Realbau, schlägt der Planer eine passende Wache vor. Mit „+ Vorschlag ins Soll“ trägst du ihn direkt ein.
+- Als „machbar“ gilt ein Einsatz, wenn die benötigten Fahrzeuge vorhanden sind. RTW/NEF für Patienten und Personal werden nicht geprüft.
 
 **Realbau**
 - **Soll/Ist pro Wache:** Trag ein, welche echten Fahrzeuge an einer Wache stehen. Das Skript vergleicht mit deinem Spielstand und zeigt, was noch fehlt und was es kostet (Preise aus dem Fahrzeug-Shop). Mit „Ist übernehmen“ startest du vom aktuellen Bestand. Pro Fahrzeug lässt sich ein Funkrufname vormerken.

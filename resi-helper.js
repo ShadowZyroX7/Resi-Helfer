@@ -50,6 +50,8 @@
     tabCounters: true,       // Zähler an den Reitern Einsätze/Freigaben
     personnel: true,         // Personal pro Wache
     personnelMulti: true,    // Wachenfenster: Mehrfachauswahl beim Personal
+    planner: true,           // Kontrollzentrum: Freischalt-Planer
+    speedBar: true,          // Einsatz-Tempo über der Einsatzliste
     realbauDept: true,       // Wachenfenster: Realbau-Karte (Soll/Ist) im Reiter Fahrzeuge
     plannedInShop: true,     // Gebäude-Kauf: vorgemerkte Wachen anzeigen
     followup: true,          // Weiteralarmierung
@@ -733,6 +735,150 @@
   const sortSelect = sortBar.querySelector('select');
   const sortDirBtn = sortBar.querySelector('button');
 
+  // =====================================================================
+  // Einsatz-Tempo: Einsatzgeschwindigkeit direkt über der Einsatzliste umstellen
+  // =====================================================================
+  // Die Stufen kommen aus den Knöpfen ".save-mission-speed" des Spiels (value = gespeicherte Stufe,
+  // seconds = Abstand in Sekunden). Nichts davon ist fest eingebaut – ändert das Spiel die Stufen, ändert sich die Leiste mit.
+  const SPEED_KEY = 'resiHelfer.speedOptions'; // { t, url, list: [{ value, seconds, label }] }
+  const speedCss = document.createElement('style');
+  speedCss.textContent = `
+    #rh-speed { display:flex; align-items:center; gap:8px; min-width:0; padding:8px 12px 2px; font-size:12px; color:#b1b1b1; }
+    #rh-speed > span { flex:none; }
+    #rh-speed .rh-sp-seg { flex:1; min-width:0; display:grid; grid-template-columns:repeat(auto-fit, minmax(42px, 1fr)); gap:2px; padding:3px; background:#21242b; border-radius:16px; }
+    #rh-speed button { border:0; background:transparent; color:#b1b1b1; border-radius:100px; padding:3px 2px;
+      font:700 12px Arial, sans-serif; white-space:nowrap; cursor:pointer; transition:background .15s, color .15s; }
+    #rh-speed button:hover:not(:disabled) { background:rgba(255,255,255,.1); color:#fff; }
+    #rh-speed button:focus-visible { outline:2px solid #fff; outline-offset:-2px; }
+    #rh-speed button.rh-act { background:#28a745; color:#fff; }
+    #rh-speed button.rh-act.rh-pause { background:#FFB300; color:#21242b; }
+    #rh-speed button:disabled { cursor:wait; opacity:.6; }
+    #rh-speed .rh-sp-msg { flex:1; }
+    #rh-speed .rh-sp-msg button { padding:3px 9px; margin-left:6px; border:2px solid #b1b1b1; }
+  `;
+  document.head.appendChild(speedCss);
+
+  const speedBar = document.createElement('div');
+  speedBar.id = 'rh-speed';
+  document.querySelector('#missions .panel-headline')?.after(speedBar);
+  let speedList = readJSON(SPEED_KEY, null)?.list || [];
+  let speedBusy = false, speedState = '', speedLoading = false;
+
+  const speedLabel = sec => !sec ? 'Pause' : sec < 60 ? `${sec} s`
+    : sec % 60 ? `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')} min` : `${sec / 60} min`;
+
+  function parseSpeeds(html) {
+    const doc = new DOMParser().parseFromString(html, 'text/html');
+    const list = [...doc.querySelectorAll('.save-mission-speed[value][seconds]')].map(el => {
+      const value = parseInt(el.getAttribute('value'), 10), seconds = parseInt(el.getAttribute('seconds'), 10);
+      return { value, seconds, label: speedLabel(seconds), title: el.textContent.replace(/\s+/g, ' ').trim() };
+    }).filter(o => Number.isFinite(o.value) && Number.isFinite(o.seconds) && o.seconds >= 0);
+    return [...new Map(list.map(o => [o.value, o])).values()].sort((a, b) => a.seconds - b.seconds);
+  }
+
+  // Seite des Spiels mit den Tempo-Knöpfen suchen: nur Fenster, die die Leitstelle selbst verlinkt, ohne Einsätze/Wachen
+  function speedPageCandidates() {
+    const urls = [...document.querySelectorAll('[frame-url]')].map(el => ({
+      url: el.getAttribute('frame-url'), near: !!el.closest('#mission-speed-pause, #missions .panel-headline'),
+    })).filter(x => x.url && !/^\/?(mission|missionNew|department|vehicle|departmentNew|vehicleShop|profile)\//i.test(x.url));
+    const rank = x => (x.near ? 0 : /speed|tempo|generat/i.test(x.url) ? 1 : /setting|einstellung/i.test(x.url) ? 2 : 3);
+    // nur Fenster, die nach Tempo oder Einstellungen aussehen – nicht wahllos Seiten des Spiels aufrufen
+    const list = urls.filter(x => rank(x) < 3).sort((a, b) => rank(a) - rank(b)).map(x => x.url);
+    return [...new Set([readJSON(SPEED_KEY, null)?.url, ...list, 'settings'].filter(Boolean))].slice(0, 6);
+  }
+
+  async function loadSpeeds(force) {
+    const cached = readJSON(SPEED_KEY, null);
+    if (!force && cached?.list?.length && Date.now() - cached.t < 86400000) return;
+    speedLoading = true;
+    renderSpeed();
+    for (const url of speedPageCandidates()) {
+      try {
+        const list = parseSpeeds(await fetch(url).then(r => (r.ok ? r.text() : '')));
+        if (list.length < 2) continue;
+        speedList = list;
+        localStorage.setItem(SPEED_KEY, JSON.stringify({ t: Date.now(), url, list }));
+        break;
+      } catch (e) { /* nächste Seite versuchen */ }
+    }
+    speedLoading = false;
+    renderSpeed();
+  }
+
+  const gameSettings = () => { try { return ReSi.settings; } catch (e) { return null; } };
+  const gameCenter = () => { try { return ControlCenter; } catch (e) { return window.ControlCenter || null; } };
+
+  // Pausiert zeigt das Spiel über sein Pause-Banner an – den gespeicherten Sekundenwert lässt es dabei stehen
+  function currentSpeed() {
+    const banner = document.getElementById('mission-speed-pause');
+    if (banner?.style.display === 'block') return 0;
+    return +gameSettings()?.missionGenerationSpeed || 0;
+  }
+
+  function renderSpeed() {
+    speedBar.style.display = settings.speedBar ? '' : 'none';
+    if (!settings.speedBar) return;
+    const now = currentSpeed();
+    const state = JSON.stringify([speedList, now, speedBusy, speedLoading]);
+    if (state === speedState) return;
+    speedState = state;
+    speedBar.innerHTML = speedList.length ? `<span title="Wie oft neue Einsätze kommen">Tempo</span>
+      <div class="rh-sp-seg" role="group" aria-label="Einsatzgeschwindigkeit">${speedList.map(o => `
+        <button type="button" data-speed="${o.value}" aria-pressed="${o.seconds === now}"
+          class="${o.seconds === now ? 'rh-act' : ''}${o.seconds ? '' : ' rh-pause'}" ${speedBusy ? 'disabled' : ''}
+          title="${esc(o.seconds ? `Neuer Einsatz etwa alle ${o.label}` : 'Pause – keine neuen Einsätze')}" ${o.seconds ? '' : 'aria-label="Pause"'}>${o.seconds ? o.label : '❚❚'}</button>`).join('')}</div>`
+      : `<span>Tempo</span><div class="rh-sp-msg">${speedLoading ? 'Lade Stufen …'
+        : 'Stufen nicht gefunden – einmal die Tempo-Auswahl im Spiel öffnen.<button type="button" data-speed-retry>Erneut suchen</button>'}</div>`;
+  }
+
+  // wie das Spiel selbst: Stufe speichern, dann dem laufenden Einsatz-Takt die Sekunden mitgeben
+  async function setSpeed(value) {
+    const option = speedList.find(o => o.value === value);
+    const center = gameCenter(), game = gameSettings();
+    if (!option || !center?.setMissionSpeed || !game || speedBusy) return;
+    speedBusy = true;
+    renderSpeed();
+    try {
+      const res = await fetch('api/settings', {
+        method: 'POST',
+        headers: { 'X-Requested-With': 'XMLHttpRequest' },
+        body: new URLSearchParams({ setting: 'missionGenerationSpeed', value: String(option.value) }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || data?.status === 'error') throw new Error(data?.msg?.content || 'HTTP ' + res.status);
+      // Der Takt läuft nur dann noch nicht, wenn die Leitstelle pausiert geladen wurde (Sekunden = 0)
+      const start = !game.missionGenerationSpeed;
+      center.setMissionSpeed(option.seconds);
+      if (start && option.seconds) center.generateNewMission();
+    } catch (e) {
+      console.warn('[ReSi-Helfer] Tempo nicht gespeichert', e);
+      alert('Das Tempo konnte nicht gespeichert werden: ' + e.message);
+    }
+    speedBusy = false;
+    renderSpeed();
+  }
+
+  speedBar.addEventListener('click', e => {
+    if (e.target.closest('[data-speed-retry]')) return loadSpeeds(true);
+    const b = e.target.closest('[data-speed]');
+    if (b) setSpeed(+b.dataset.speed);
+  });
+  // wurde das Tempo im Spiel selbst geändert, zieht die Leiste nach
+  setInterval(renderSpeed, 1000);
+  // Öffnet man die Tempo-Auswahl im Spiel, liest die Leiste die Stufen direkt aus diesem Fenster
+  document.getElementById('iframe')?.addEventListener('load', e => {
+    try {
+      const list = parseSpeeds(e.target.contentDocument.documentElement.outerHTML);
+      if (list.length < 2) return;
+      speedList = list;
+      const url = e.target.contentWindow.location.pathname;
+      localStorage.setItem(SPEED_KEY, JSON.stringify({ t: Date.now(), url, list }));
+      renderSpeed();
+    } catch (err) { /* fremdes oder leeres Fenster */ }
+  });
+  renderSpeed();
+  if (settings.speedBar) loadSpeeds();
+
   // Auswahl und Pfeil zeigen die Einstellung des gerade offenen Reiters
   function updateSortBar() {
     const k = sortKeys(sharedTabOpen());
@@ -923,12 +1069,14 @@
   // =====================================================================
   // Menü: Symbol in der Kopfleiste + Modulübersicht
   // =====================================================================
-  const VERSION = '0.22.0';
+  const VERSION = '0.23.0';
   const MODULES = [
     ['Leitstelle', [
       ['statusbar',     'Fahrzeug-Statusleiste', 'Zähler S1–S8 über den Wachen, Klick filtert'],
       ['countdown',     'Einsatz-Countdown',     'Restzeit neben laufenden Einsätzen'],
       ['missionInfo',   'Einsatzinfos',          'Vergütung in der Einsatzliste'],
+      ['speedBar',      'Einsatz-Tempo',         'Pause, 30 s, 1 min … direkt über der Einsatzliste umstellen'],
+      ['planner',       'Freischalt-Planer',     'Seite im Kontrollzentrum: welcher Kauf aus dem Realbau Einsätze freischaltet'],
       ['missionSortBar','Einsatzliste sortieren', 'Alarmierung, Restzeit, Vergütung oder Entfernung – mit Richtungspfeil'],
       ['variantCheck',  'Varianten-Checker', 'Seite im Kontrollzentrum: große Varianten gegen deinen Fuhrpark prüfen'],
       ['sharedMine',    'Eigene Fahrzeuge bei Freigaben', 'Zeigt, wie viele deiner Fahrzeuge bei einer Freigabe sind'],
@@ -1049,6 +1197,8 @@
 
   function applySettings() {
     renderStatusbar();
+    renderSpeed();
+    if (settings.speedBar && !speedList.length && !speedLoading) loadSpeeds();
     decorateBuildings();
     decorateMissions();
     checkS5();
@@ -1073,7 +1223,7 @@
         <button data-update>Installieren</button>
       </div>` : ''}
       <div class="rh-m-pages">
-        ${ccPages().filter(([key]) => key !== 'variants' || settings.variantCheck).map(([key, name, desc, icon]) => `
+        ${ccPages().filter(([key]) => (key !== 'variants' || settings.variantCheck) && (key !== 'planner' || settings.planner)).map(([key, name, desc, icon]) => `
           <button type="button" data-open="${key}">${icon}<span><b>${name}</b><small>${desc}</small></span><i>›</i></button>`).join('')}
       </div>`;
   }
@@ -1086,6 +1236,7 @@
     ['fleet',    'Fuhrpark',      'Deine Fahrzeuge im Überblick',   FLEET_ICON],
     ['variants', 'Varianten',     'Was schafft dein Fuhrpark?',     VARIANT_ICON],
     ['realbau',  'Realbau',       'Wachen nach Vorbild planen',     REALBAU_ICON],
+    ['planner',  'Freischalt-Planer', 'Was als Nächstes kaufen?',   PLANNER_ICON],
     ['settings', 'Einstellungen', 'Werte, Sicherung, Zurücksetzen', SETTINGS_ICON],
   ];
 
@@ -1588,6 +1739,8 @@
     followup:      '<path d="M4 12h11"/><path d="M11 6l6 6-6 6"/><path d="M20 5v14"/>',
     buyAssist:     '<path d="M3 4h2l2.5 11h11L21 7H6.2"/><circle cx="9" cy="19" r="1.5"/><circle cx="17" cy="19" r="1.5"/><path d="M12 8v4M10 10h4"/>',
     alarmFax:      '<path d="M7 9V3h10v6"/><rect x="3" y="9" width="18" height="9" rx="2"/><path d="M7 14h10v7H7z"/>',
+    planner:       '<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 7.8-1.2"/>',
+    speedBar:      '<path d="M4 6l8 6-8 6zM13 6l8 6-8 6z"/>',
     plannedInShop: '<path d="M3 21V9l9-6 9 6v12"/><path d="M12 10v6M9 13h6"/>',
     realbauDept:   '<path d="M3 21V9l9-6 9 6v12"/><path d="M9 21v-6h6v6"/>',
     personnel:     '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.5a3.5 3.5 0 0 1 0 7M21.5 20a6.5 6.5 0 0 0-4-6"/>',
@@ -1838,6 +1991,7 @@
   const STATS_ICON = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20V12M10 20V6M16 20v-9M22 20H2"/></svg>';
   const FLEET_ICON = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 16V7h13v9M14 10h4l4 4v2h-8"/><circle cx="6" cy="17.5" r="2"/><circle cx="17" cy="17.5" r="2"/></svg>';
   const VARIANT_ICON = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6h11M9 12h11M9 18h11M4 6h1M4 12h1M4 18h1"/></svg>';
+  const PLANNER_ICON = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 7.8-1.2"/></svg>';
   const GRID_ICON = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>';
   const secIcon = k => `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">${MOD_ICONS[k]}</svg>`;
 
@@ -2276,6 +2430,9 @@ VU mit LKW (LKW frontal gegen LKW),6.200,6,,,,2,,,1,2,,,,,1,,,,,,,4
     const variantNav = cc.querySelector('[data-page="variants"]');
     if (variantNav) variantNav.style.display = settings.variantCheck ? '' : 'none';
     if (ccPage === 'variants' && !settings.variantCheck) ccPage = 'modules';
+    const plannerNav = cc.querySelector('[data-page="planner"]');
+    if (plannerNav) plannerNav.style.display = settings.planner ? '' : 'none';
+    if (ccPage === 'planner' && !settings.planner) ccPage = 'modules';
 
     if (ccPage === 'variants') {
       h2.textContent = 'Varianten-Checker';
@@ -2314,6 +2471,8 @@ VU mit LKW (LKW frontal gegen LKW),6.200,6,,,,2,,,1,2,,,,,1,,,,,,,4
       renderStats(body, h2, p);
     } else if (ccPage === 'realbau') {
       renderRealbau(body, h2, p);
+    } else if (ccPage === 'planner') {
+      renderPlanner(body, h2, p);
     } else if (ccPage === 'fleet') {
       renderFleet(body, h2, p);
     } else {
@@ -2714,7 +2873,7 @@ VU mit LKW (LKW frontal gegen LKW),6.200,6,,,,2,,,1,2,,,,,1,,,,,,,4
       rbLoaded = Date.now();
     })()
       .catch(e => { rbError = 'Wachen und Fahrzeuge konnten nicht geladen werden.'; console.warn('[ReSi-Helfer]', e); })
-      .finally(() => { rbLoading = null; if (ccPage === 'realbau' && document.getElementById('rh-cc')) renderCenter(); });
+      .finally(() => { rbLoading = null; if ((ccPage === 'realbau' || ccPage === 'planner') && document.getElementById('rh-cc')) renderCenter(); });
     return rbLoading;
   }
 
@@ -2997,6 +3156,366 @@ VU mit LKW (LKW frontal gegen LKW),6.200,6,,,,2,,,1,2,,,,,1,,,,,,,4
     renderCenter();
   }
 
+  // =====================================================================
+  // Freischalt-Planer: Welche Einsätze schafft der Fuhrpark – und welcher Kauf aus dem Realbau bringt den nächsten?
+  // =====================================================================
+  let fpCats = null, fpTypes = null, fpLoading = null, fpError = '', fpMemo = null;
+  let fpTab = 'missions', fpFilter = 'plan', fpSort = 'cheap', fpQuery = '', fpEvents = false, fpLimit = 40;
+
+  function loadPlanner() {
+    if (fpLoading) return;
+    fpError = '';
+    fpLoading = Promise.all([
+      typeof vehicleCategories !== 'undefined' ? vehicleCategories : fetch('/api/vehicleCategories').then(r => r.json()),
+      fetch('/api/missions').then(r => r.json()),
+    ]).then(([cats, types]) => {
+      if (cats?.status === 'error' || types?.status === 'error') throw new Error('keine Berechtigung');
+      fpCats = cats;
+      fpTypes = Object.values(types);
+      fpMemo = null;
+    }).catch(e => { fpError = 'Die Einsatzdaten konnten nicht geladen werden.'; console.warn('[ReSi-Helfer]', e); })
+      .finally(() => { fpLoading = null; if (ccPage === 'planner' && document.getElementById('rh-cc')) renderCenter(); });
+  }
+
+  // Rechnet für eine Liste von Zielen [{ name, coins, need: [[kategorie, anzahl]] }], was zum Freischalten fehlt
+  function fpAnalyse(targets) {
+    const cats = fpCats;
+    const idCache = {};
+    const idsOf = key => {
+      if (idCache[key]) return idCache[key];
+      const seen = new Set(), todo = [key];
+      while (todo.length) { const c = todo.pop(); if (!seen.has(c)) { seen.add(c); todo.push(...(cats[c]?.roles || [])); } }
+      return (idCache[key] = new Set([...seen].flatMap(k => cats[k]?.ids || [])));
+    };
+    const owned = {};
+    rbVehicles.forEach(v => { owned[v.vehicleID] = (owned[v.vehicleID] || 0) + 1; });
+
+    // alle Wachen, gebaut und vorgemerkt, samt dem, was laut Soll noch fehlt
+    const stations = [...rbBuildings.filter(b => (rbCatalog[b.buildingType] || []).length), ...plannedAsBuildings()].map(b => {
+      const r = rbStation(b);
+      const type = rbTypes.get(+b.buildingType);
+      return {
+        id: String(b.userBuildingID), name: b.userBuildingName, isNew: r.isNew, level: b.level, cat: r.cat, rows: r.rows,
+        have: r.isNew ? 0 : rbVehicles.filter(v => String(v.userBuildingID) === String(b.userBuildingID)).length,
+        maxLevel: type?.maxLevel, base: slotBase(b.buildingType), build: r.buildCost,
+      };
+    });
+    // jedes einzelne noch nicht gekaufte Fahrzeug aus dem Soll
+    const pool = stations.flatMap(st => st.rows.flatMap(row =>
+      Array.from({ length: row.missing }, () => ({ st, type: row.id, name: row.name, price: row.coins }))));
+
+    const slotCost = (st, k) => expansion(st.level, st.have + k, st.maxLevel, st.base).cost - expansion(st.level, st.have, st.maxLevel, st.base).cost;
+    // Zusatzkosten genau dieser Käufe: Fahrzeuge, fehlende Stellplätze und ggf. der Neubau – je Wache
+    // base: was an diesen Wachen ohnehin schon gekauft wird – Stellplätze und Neubau zählen dann nur einmal
+    const costOf = (units, base = []) => {
+      const per = new Map();
+      units.forEach(u => (per.get(u.st) || per.set(u.st, []).get(u.st)).push(u));
+      const groups = [...per].map(([st, list]) => {
+        const before = base.filter(u => u.st === st).length, after = before + list.length;
+        const exp = expansion(st.level, st.have + after, st.maxLevel, st.base);
+        const slots = slotCost(st, after) - slotCost(st, before);
+        return { st, list, blocked: exp.blocked, slots, cost: list.reduce((t, u) => t + u.price, 0) + slots + (before ? 0 : st.build) };
+      });
+      return { groups, cost: groups.reduce((t, g) => t + g.cost, 0), blocked: groups.some(g => g.blocked) };
+    };
+    const unitRank = u => (u.st.isNew ? 2 : slotCost(u.st, 1) ? 1 : 0);
+    const better = (a, b) => unitRank(a) - unitRank(b) || (a.price + slotCost(a.st, 1)) - (b.price + slotCost(b.st, 1));
+
+    const countsWith = units => { const c = { ...owned }; units.forEach(u => { c[u.type] = (c[u.type] || 0) + 1; }); return c; };
+    const lack = (need, units) => variantMissing(need, countsWith(units), cats);
+
+    // kleinste Auswahl aus den geplanten Käufen, die den Einsatz möglich macht (Überflüssiges und Teures zuerst streichen)
+    function fromPlan(need) {
+      const total = need.reduce((t, [, n]) => t + n, 0);
+      const useful = new Set([...need.flatMap(([c]) => [...idsOf(c)]), ...idsOf('wlf_fw')]);
+      const taken = {};
+      let units = pool.filter(u => useful.has(u.type)).sort(better).filter(u => (taken[u.type] = (taken[u.type] || 0) + 1) <= total);
+      const missing = lack(need, units);
+      for (const u of [...units].reverse()) {
+        const rest = units.filter(x => x !== u);
+        const after = lack(need, rest);
+        if (JSON.stringify(after) === JSON.stringify(missing)) units = rest;
+      }
+      return { units, missing };
+    }
+
+    // Was im Soll nicht steht: die günstigste Kombination aus Fahrzeug und Wache vorschlagen
+    function suggest(need, planned) {
+      const extra = [];
+      const cheapest = ids => {
+        let best = null;
+        for (const st of stations) {
+          const k = planned.filter(u => u.st === st).length + extra.filter(u => u.st === st).length;
+          if (expansion(st.level, st.have + k + 1, st.maxLevel, st.base).blocked) continue;
+          for (const v of st.cat) {
+            if (!ids.has(v.id)) continue;
+            const cost = v.coins + slotCost(st, k + 1) - slotCost(st, k) + (k ? 0 : st.build);
+            if (!best || cost < best.cost) best = { st, type: v.id, name: v.name, price: v.coins, cost };
+          }
+        }
+        return best;
+      };
+      const sum = list => list.reduce((t, [, n]) => t + n, 0);
+      let missing = lack(need, planned);
+      const impossible = [];
+      for (let i = 0; i < 80 && missing.length; i++) {
+        const open = missing.find(([c]) => !impossible.includes(c));
+        if (!open) break;
+        const unit = cheapest(idsOf(open[0]));
+        if (!unit) { impossible.push(open[0]); continue; }
+        const mark = extra.length;
+        extra.push(unit);
+        let next = lack(need, [...planned, ...extra]);
+        if (sum(next) >= sum(missing)) { // Abrollbehälter ohne freies Wechselladerfahrzeug
+          const carrier = cheapest(idsOf('wlf_fw'));
+          if (carrier) { extra.push(carrier); next = lack(need, [...planned, ...extra]); }
+          if (sum(next) >= sum(missing)) { extra.length = mark; impossible.push(open[0]); continue; } // bringt nichts
+        }
+        missing = next;
+      }
+      return { units: extra, impossible: missing.map(([c]) => c) };
+    }
+
+    const results = targets.map(t => {
+      const unknown = t.need.filter(([c]) => !cats[c]).map(([c]) => c);
+      if (unknown.length) return { ...t, state: 'unknown', unknown, missing: [], plan: costOf([]), extra: costOf([]), cost: 0, stuck: true };
+      const missing = lack(t.need, []);
+      if (!missing.length) return { ...t, state: 'ok', missing, plan: costOf([]), extra: costOf([]), cost: 0 };
+      const p = fromPlan(t.need);
+      if (!p.missing.length) {
+        const plan = costOf(p.units);
+        return { ...t, state: 'plan', missing, units: p.units, plan, extra: costOf([]), cost: plan.cost, stuck: plan.blocked };
+      }
+      const s = suggest(t.need, p.units);
+      const all = costOf([...p.units, ...s.units]);
+      return { ...t, state: 'open', missing, plan: costOf(p.units), extra: costOf(s.units, p.units), impossible: s.impossible, cost: all.cost,
+        stuck: s.impossible.length > 0 || all.blocked }; // selbst mit Zukäufen nicht machbar
+    });
+
+    // Nächste beste Schritte: Kaufpakete aus dem Realbau, gemessen an dem, was sie zusammen freischalten
+    const ready = results.filter(r => r.state === 'plan');
+    const bundles = new Map();
+    ready.forEach(r => {
+      const key = r.units.map(u => u.st.id + ':' + u.type).sort().join('|');
+      if (!bundles.has(key)) bundles.set(key, r.units);
+    });
+    const steps = [...bundles.values()]
+      .map(units => ({ units, ...costOf(units) }))
+      .filter(s => !s.blocked)
+      .sort((a, b) => a.cost - b.cost)
+      .slice(0, 60)
+      .map(s => {
+        const unlocks = ready.filter(r => !lack(r.need, s.units).length);
+        const value = unlocks.reduce((t, r) => t + r.coins, 0);
+        return { ...s, unlocks, value, score: value / Math.max(1, s.cost) };
+      })
+      .sort((a, b) => b.score - a.score || a.cost - b.cost);
+    // Pakete, die dieselben Einsätze freischalten, nur einmal (das günstigste) zeigen
+    const seen = new Set();
+    const best = steps.filter(s => {
+      const key = s.unlocks.map(r => r.key).join();
+      return !seen.has(key) && seen.add(key);
+    }).slice(0, 3);
+    return { results, steps: best };
+  }
+
+  // einmal je Datenstand rechnen, nicht bei jedem Neuzeichnen
+  function fpData() {
+    const stamp = [fpTab, fpEvents, rbLoaded, JSON.stringify(realbau), JSON.stringify(rbPlanned)].join('§');
+    if (fpMemo?.stamp === stamp) return fpMemo;
+    const targets = fpTab === 'variants'
+      ? BRV_DATA.map((v, i) => ({ key: 'v' + i, name: v.name, coins: v.coins, need: v.need }))
+      : fpTypes.filter(t => Object.keys(t.neededVehicles || {}).length && (fpEvents || t.event === undefined))
+        .map((t, i) => ({ key: 'm' + i, name: t.name, coins: +(t.credits || t.maxCredits) || 0, max: +t.maxCredits || 0, need: Object.entries(t.neededVehicles), event: t.event !== undefined }));
+    return (fpMemo = { stamp, ...fpAnalyse(targets) });
+  }
+
+  const fpCatName = c => esc(fpCats?.[c]?.readableShortName || fpCats?.[c]?.name || c);
+
+  // Käufe nach Wache gebündelt
+  function fpBuys(cost, isNew) {
+    return cost.groups.map(g => {
+      const by = new Map();
+      g.list.forEach(u => by.set(u.type, { name: u.name, n: (by.get(u.type)?.n || 0) + 1 }));
+      return `<div class="rh-fp-buy${isNew ? ' rh-fp-new' : ''}">
+        <span class="rh-fp-items">${[...by.values()].map(x => `<span class="rh-fp-item">${x.n}× ${esc(x.name)}</span>`).join('')}</span>
+        <button type="button" class="rh-fp-st" data-fp-station="${esc(g.st.id)}" title="Wache im Realbau öffnen">${esc(g.st.name)} ›</button>
+        ${g.st.isNew ? '<span class="rh-fp-tag">noch bauen</span>' : ''}
+        ${g.slots ? `<span class="rh-fp-tag" title="Stellplätze werden mit eingerechnet">+ Ausbau ${nf(g.slots)}</span>` : ''}
+        ${g.blocked ? '<span class="rh-fp-tag rh-neg">⚠ kein Stellplatz frei</span>' : ''}
+        <b>${nf(g.cost)}</b></div>`;
+    }).join('');
+  }
+
+  const FP_STATE = { ok: 'machbar', plan: 'laut Realbau erreichbar', open: 'nicht (ganz) geplant', unknown: 'nicht prüfbar' };
+
+  function fpListHtml(data) {
+    const q = fpQuery.trim().toLowerCase();
+    const shown = data.results
+      .filter(r => (fpFilter === 'all' || r.state === fpFilter) && (!q || r.name.toLowerCase().includes(q)))
+      .sort((a, b) => (fpSort === 'coins' ? b.coins - a.coins : !!a.stuck - !!b.stuck || a.cost - b.cost || b.coins - a.coins) || a.name.localeCompare(b.name, 'de'));
+    if (!shown.length) return `<div class="rh-st-empty">${q ? 'Kein Einsatz mit diesem Namen in dieser Ansicht.'
+      : fpFilter === 'plan' ? 'Im Realbau ist gerade nichts eingetragen, das allein einen neuen Einsatz freischaltet.' : 'Nichts in dieser Ansicht.'}</div>`;
+    return shown.slice(0, fpLimit).map(r => {
+      const short = new Map(r.missing);
+      return `
+        <div class="rh-fp-row rh-fp-${r.state}">
+          <div class="rh-fp-top">
+            <div class="rh-fp-title"><b>${esc(r.name)}</b>${r.event ? '<span class="rh-fp-tag">Event</span>' : ''}<small>${FP_STATE[r.state]}</small></div>
+            <div class="rh-fp-money"><b>${nf(r.coins)}</b><small${r.max > r.coins ? ' title="Große Varianten zahlen mehr, brauchen aber auch mehr Fahrzeuge"' : ''}>${r.max > r.coins ? `bis ${nf(r.max)}` : 'Verdienst'}</small></div>
+            <div class="rh-fp-money rh-fp-cost"><b>${r.cost && !r.stuck ? nf(r.cost) : '–'}</b><small>Kosten</small></div>
+          </div>
+          <div class="rh-fp-needs">${r.need.map(([c, n]) => `<span class="${short.has(c) ? 'rh-miss' : ''}"
+            title="${short.has(c) ? `Es fehlen noch ${short.get(c)}` : 'Vorhanden'}">${n}× ${fpCatName(c)}${short.has(c) ? ` · fehlt ${short.get(c)}` : ' ✓'}</span>`).join('')}</div>
+          ${r.extra.groups.length && r.plan.groups.length ? '<div class="rh-fp-label">Schon im Realbau geplant:</div>' : ''}
+          ${fpBuys(r.plan)}
+          ${r.extra.groups.length ? `<div class="rh-fp-label">Nicht im Realbau geplant – Vorschlag:</div>${fpBuys(r.extra, true)}
+            <button type="button" class="rh-fp-add" data-fp-add="${r.key}" title="Trägt die vorgeschlagenen Fahrzeuge in das Soll ein">+ Vorschlag ins Soll</button>` : ''}
+          ${r.impossible?.length ? `<div class="rh-fp-label rh-neg">Keine deiner Wachen kann das aufnehmen: ${r.impossible.map(fpCatName).join(', ')}</div>` : ''}
+          ${r.unknown ? `<div class="rh-fp-label">Unbekannte Fahrzeugart: ${r.unknown.map(esc).join(', ')}</div>` : ''}
+        </div>`;
+    }).join('') + (shown.length > fpLimit ? `<button type="button" class="rh-btn rh-fp-more" data-fp-more>Weitere anzeigen (${shown.length - fpLimit})</button>` : '');
+  }
+
+  function renderPlanner(body, h2, p) {
+    h2.textContent = 'Freischalt-Planer';
+    p.textContent = 'Welcher Kauf aus deinem Realbau schaltet als Nächstes Einsätze frei – und an welcher Wache?';
+    if (!rbLoading && !rbError && Date.now() - rbLoaded > 60000) loadRealbau();
+    if (!fpCats && !fpError) loadPlanner();
+    if (!rbBuildings || !fpCats) {
+      const error = fpError || (!rbLoading && rbError);
+      body.innerHTML = `<div class="rh-st-loading">${error
+        ? `${error}<br><br><button type="button" class="rh-btn" data-fp-reload>Erneut versuchen</button>`
+        : 'Lade Wachen, Fahrzeuge und Einsätze …'}</div>`;
+      return;
+    }
+    const data = fpData();
+    const count = state => data.results.filter(r => r.state === state).length;
+    const total = data.results.length, ok = count('ok');
+    const chip = (attr, value, current, label) => `<button type="button" class="rh-cc-chip${current === value ? ' rh-act' : ''}" ${attr}="${value}">${label}</button>`;
+    const noPlan = !Object.keys(realbau).length;
+    body.innerHTML = `
+      <div class="rh-fp-tools">
+        ${chip('data-fp-tab', 'missions', fpTab, 'Einsätze')}${chip('data-fp-tab', 'variants', fpTab, 'Große Varianten')}
+        ${fpTab === 'missions' ? `<button type="button" class="rh-cc-chip${fpEvents ? ' rh-act' : ''}" data-fp-events aria-pressed="${fpEvents}">Event-Einsätze</button>` : ''}
+        <span class="rh-fp-sp"></span>
+        <button type="button" class="rh-btn" data-fp-reload ${rbLoading ? 'disabled' : ''}>${rbLoading ? 'Lädt …' : 'Aktualisieren'}</button>
+      </div>
+      <div class="rh-fp-progress" title="${ok} von ${total} machbar">
+        <div class="rh-fp-meter"><i class="rh-ok" style="width:${total ? ok / total * 100 : 0}%"></i><i class="rh-plan" style="width:${total ? count('plan') / total * 100 : 0}%"></i></div>
+        <div class="rh-fp-legend"><span class="rh-ok"><b>${ok}</b> machbar</span><span class="rh-plan"><b>${count('plan')}</b> mit deinem Realbau dazu</span>
+          <span><b>${count('open')}</b> fehlen auch dann</span>${count('unknown') ? `<span><b>${count('unknown')}</b> nicht prüfbar</span>` : ''}</div>
+      </div>
+      ${noPlan ? `<div class="rh-fp-hint">Du hast noch kein Soll eingetragen. Trag im <button type="button" data-fp-realbau>Realbau</button> ein, welche Fahrzeuge an deine Wachen sollen – oder übernimm unten die Vorschläge.</div>` : ''}
+      ${data.steps.length ? `<h4 class="rh-fp-h">Nächster bester Schritt <small>nach Verdienst der neuen Einsätze je investierter Münze</small></h4><div class="rh-fp-steps">${data.steps.map((s, i) => `
+        <div class="rh-fp-step${i ? '' : ' rh-first'}">
+          <div class="rh-fp-gain"><b>${s.unlocks.length}</b><small>${s.unlocks.length === 1 ? 'Einsatz' : 'Einsätze'} frei</small></div>
+          <div class="rh-fp-what">${fpBuys(s)}<small title="${esc(s.unlocks.map(r => r.name).join(', '))}">${esc(s.unlocks.slice(0, 3).map(r => r.name).join(', '))}${s.unlocks.length > 3 ? ` und ${s.unlocks.length - 3} weitere` : ''}</small></div>
+        </div>`).join('')}</div>` : ''}
+      <div class="rh-fp-tools rh-fp-filter">
+        ${chip('data-fp-filter', 'plan', fpFilter, `Erreichbar (${count('plan')})`)}
+        ${chip('data-fp-filter', 'open', fpFilter, `Nicht geplant (${count('open')})`)}
+        ${chip('data-fp-filter', 'ok', fpFilter, `Machbar (${ok})`)}
+        ${chip('data-fp-filter', 'all', fpFilter, `Alle (${total})`)}
+      </div>
+      <div class="rh-fp-tools">
+        <input class="rh-fp-search" type="search" placeholder="Einsatz suchen …" value="${esc(fpQuery)}">
+        ${chip('data-fp-sort', 'cheap', fpSort, 'Günstigste')}${chip('data-fp-sort', 'coins', fpSort, 'Höchster Verdienst')}
+      </div>
+      <div class="rh-fp-list">${fpListHtml(data)}</div>
+      <p class="rh-fp-note">„Machbar“ heißt: Dein Fuhrpark deckt die benötigten Fahrzeuge ab. RTW und NEF für Patienten sowie Personal werden nicht geprüft.
+        Ausbaukosten sind geschätzt.${fpTab === 'variants' ? ' Varianten: BRV Verdienst-Helfer, Stand 22.01.2026.' : ''}</p>`;
+  }
+
+  function onPlannerClick(e) {
+    const el = e.target.closest('button');
+    if (!el || el.disabled) return;
+    const d = el.dataset;
+    if (d.fpTab) { fpTab = d.fpTab; fpLimit = 40; return renderCenter(); }
+    if (d.fpFilter) { fpFilter = d.fpFilter; fpLimit = 40; return renderCenter(); }
+    if (d.fpSort) { fpSort = d.fpSort; return renderCenter(); }
+    if ('fpEvents' in d) { fpEvents = !fpEvents; return renderCenter(); }
+    if ('fpMore' in d) { fpLimit += 40; return renderCenter(); }
+    if ('fpRealbau' in d) { ccPage = 'realbau'; return renderCenter(); }
+    if (d.fpStation) return window.__rhOpenRealbau(d.fpStation);
+    if ('fpReload' in d) { fpError = ''; rbError = ''; loadPlanner(); loadRealbau(true); return renderCenter(); }
+    if (d.fpAdd) {
+      // Soll so anheben, dass genau die vorgeschlagenen Fahrzeuge zusätzlich fehlen
+      const result = fpData().results.find(r => r.key === d.fpAdd);
+      for (const { st, list } of result?.extra.groups || []) {
+        const soll = (realbau[st.id] ||= {}), ist = st.isNew ? new Map() : rbIst(st.id);
+        const add = new Map();
+        list.forEach(u => add.set(u.type, (add.get(u.type) || 0) + 1));
+        for (const [v, n] of add) {
+          if (!soll[v]) orderAdd(st.id, v);
+          soll[v] = Math.max(+soll[v] || 0, ist.get(v) || 0) + n;
+        }
+      }
+      saveRealbau();
+      return renderCenter();
+    }
+  }
+
+  const fpCss = document.createElement('style');
+  fpCss.textContent = `
+    #rh-cc .rh-fp-tools { display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin-bottom:12px; }
+    #rh-cc .rh-fp-tools button { cursor:pointer; }
+    #rh-cc .rh-fp-sp { flex:1; }
+    #rh-cc .rh-fp-progress { background:#282c35; border-radius:12.5px; padding:12px 14px; margin-bottom:14px; }
+    #rh-cc .rh-fp-meter { display:flex; height:10px; border-radius:100px; overflow:hidden; background:#3c414b; }
+    #rh-cc .rh-fp-meter i.rh-ok { background:#28a745; }
+    #rh-cc .rh-fp-meter i.rh-plan { background:#FFB300; }
+    #rh-cc .rh-fp-legend { display:flex; flex-wrap:wrap; gap:4px 18px; margin-top:8px; font-size:12px; color:#b1b1b1; }
+    #rh-cc .rh-fp-legend b { color:#fff; font-variant-numeric:tabular-nums; }
+    #rh-cc .rh-fp-legend span::before { content:''; display:inline-block; width:8px; height:8px; border-radius:50%; background:#3c414b; margin-right:6px; }
+    #rh-cc .rh-fp-legend span.rh-ok::before { background:#28a745; }
+    #rh-cc .rh-fp-legend span.rh-plan::before { background:#FFB300; }
+    #rh-cc .rh-fp-hint { background:#282c35; box-shadow:inset 3px 0 0 #FFB300; border-radius:10px; padding:10px 14px; margin-bottom:14px; }
+    #rh-cc .rh-fp-hint button { background:none; border:0; padding:0; color:#28a745; font:inherit; font-weight:700; cursor:pointer; text-decoration:underline; }
+    #rh-cc .rh-fp-h { margin:0 0 8px; font-size:13px; }
+    #rh-cc .rh-fp-h small { font-weight:400; font-size:11.5px; color:#b1b1b1; margin-left:6px; }
+    #rh-cc .rh-fp-steps { display:flex; flex-direction:column; gap:8px; margin-bottom:18px; }
+    #rh-cc .rh-fp-step { display:flex; gap:14px; align-items:center; background:#282c35; border:2px solid transparent; border-radius:12.5px; padding:10px 14px; }
+    #rh-cc .rh-fp-step.rh-first { border-color:#28a745; background:linear-gradient(100deg, rgba(40,167,69,.18), #282c35 55%); }
+    #rh-cc .rh-fp-gain { flex:none; width:74px; text-align:center; }
+    #rh-cc .rh-fp-gain b { display:block; font-size:26px; line-height:1.1; color:#3ddc63; font-variant-numeric:tabular-nums; }
+    #rh-cc .rh-fp-gain small { font-size:11px; color:#b1b1b1; }
+    #rh-cc .rh-fp-what { flex:1; min-width:0; }
+    #rh-cc .rh-fp-what > small { display:block; margin-top:4px; color:#b1b1b1; font-size:11.5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+    #rh-cc .rh-fp-search { flex:1 1 180px; min-width:0; box-sizing:border-box; background:#282c35; color:#fff; border:2px solid transparent; border-radius:100px;
+      padding:5px 16px; outline:none; font:13px "Segoe UI", sans-serif; }
+    #rh-cc .rh-fp-search:focus { border-color:#28a745; }
+    #rh-cc .rh-fp-row { background:#282c35; border-radius:10px; border-left:4px solid #6c757d; padding:10px 14px; margin-bottom:8px; }
+    #rh-cc .rh-fp-row.rh-fp-ok { border-left-color:#28a745; }
+    #rh-cc .rh-fp-row.rh-fp-plan { border-left-color:#FFB300; }
+    #rh-cc .rh-fp-row.rh-fp-open { border-left-color:#DB1111; }
+    #rh-cc .rh-fp-top { display:flex; gap:14px; align-items:flex-start; }
+    #rh-cc .rh-fp-title { flex:1; min-width:0; }
+    #rh-cc .rh-fp-title b { font-size:13.5px; margin-right:6px; }
+    #rh-cc .rh-fp-title small, #rh-cc .rh-fp-money small { display:block; color:#b1b1b1; font-size:11px; }
+    #rh-cc .rh-fp-money { flex:none; min-width:76px; text-align:right; font-variant-numeric:tabular-nums; }
+    #rh-cc .rh-fp-money b { color:#ffd43b; }
+    #rh-cc .rh-fp-cost b { color:#fff; }
+    #rh-cc .rh-fp-needs { display:flex; flex-wrap:wrap; gap:4px; margin:8px 0 2px; }
+    #rh-cc .rh-fp-needs span { font-size:11.5px; padding:1px 9px; border-radius:100px; background:#3c414b; color:#ced4da; }
+    #rh-cc .rh-fp-needs span.rh-miss { background:rgba(219,17,17,.28); color:#fff; }
+    #rh-cc .rh-fp-label { margin-top:8px; font-size:11.5px; color:#b1b1b1; }
+    #rh-cc .rh-fp-buy { position:relative; display:flex; flex-wrap:wrap; align-items:center; gap:6px 10px; margin-top:6px; padding-right:76px; font-size:12.5px; }
+    #rh-cc .rh-fp-buy > b { position:absolute; right:0; top:2px; font-variant-numeric:tabular-nums; }
+    #rh-cc .rh-fp-items { display:flex; flex-wrap:wrap; gap:4px; }
+    #rh-cc .rh-fp-item { display:inline-flex; align-items:center; gap:6px; font-weight:700; }
+    #rh-cc .rh-fp-item + .rh-fp-item::before { content:'+'; color:#6c757d; }
+    #rh-cc .rh-fp-add { margin-top:8px; border:2px solid #28a745; background:transparent; color:#3ddc63; border-radius:100px; padding:3px 12px; font:700 11.5px Arial, sans-serif; cursor:pointer; }
+    #rh-cc .rh-fp-add:hover { background:#28a745; color:#fff; }
+    #rh-cc .rh-fp-st { border:0; background:#3c414b; color:#fff; border-radius:100px; padding:2px 10px; font:700 11.5px Arial, sans-serif; cursor:pointer;
+      max-width:100%; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+    #rh-cc .rh-fp-st:hover { background:#DB1111; }
+    #rh-cc .rh-fp-tag { font-size:11px; color:#b1b1b1; border:1px solid rgba(255,255,255,.18); border-radius:100px; padding:0 8px; }
+    #rh-cc .rh-fp-more { display:block; margin:4px auto 0; cursor:pointer; }
+    #rh-cc .rh-fp-note { color:#b1b1b1; font-size:11px; margin-top:12px; }
+  `;
+  document.head.appendChild(fpCss);
+
   function afterChange() {
     saveSettings();
     applySettings();
@@ -3005,6 +3524,7 @@ VU mit LKW (LKW frontal gegen LKW),6.200,6,,,,2,,,1,2,,,,,1,,,,,,,4
 
   async function onCenterClick(e) {
     if (ccPage === 'fleet' && onFleetClick(e)) return;
+    if (ccPage === 'planner') return onPlannerClick(e);
     const vf = e.target.closest('[data-vf]');
     if (vf) { vcFilter = vf.dataset.vf; return renderCenter(); }
     if (e.target.closest('[data-vreload]')) { vcData = null; vcError = ''; return renderCenter(); }
@@ -3075,7 +3595,7 @@ VU mit LKW (LKW frontal gegen LKW),6.200,6,,,,2,,,1,2,,,,,1,,,,,,,4
     }
     if (act === 'reset') {
       if (!confirm('Alle ReSi-Helfer-Einstellungen, Wachen-Notizen und den Tageszähler löschen?')) return;
-      [SETTINGS_KEY, NOTES_KEY, DAILY_KEY, TX_KEY, RB_KEY, RBN_KEY, RBO_KEY, RBP_KEY, UTIL_KEY, SLOT_KEY, FU_KEY, KM_KEY, VAR_KEY, VARP_KEY].forEach(k => localStorage.removeItem(k));
+      [SPEED_KEY, SETTINGS_KEY, NOTES_KEY, DAILY_KEY, TX_KEY, RB_KEY, RBN_KEY, RBO_KEY, RBP_KEY, UTIL_KEY, SLOT_KEY, FU_KEY, KM_KEY, VAR_KEY, VARP_KEY].forEach(k => localStorage.removeItem(k));
       location.reload();
       return;
     }
@@ -3091,6 +3611,13 @@ VU mit LKW (LKW frontal gegen LKW),6.200,6,,,,2,,,1,2,,,,,1,,,,,,,4
   }
 
   function onCenterInput(e) {
+    if (e.target.classList.contains('rh-fp-search')) { // nur die Liste neu zeichnen, damit der Fokus bleibt
+      fpQuery = e.target.value;
+      fpLimit = 40;
+      const list = document.querySelector('#rh-cc .rh-fp-list');
+      if (list) list.innerHTML = fpListHtml(fpData());
+      return;
+    }
     if (e.target.classList.contains('rh-cc-search')) { ccQuery = e.target.value; return renderCenter(); }
     if (e.target.dataset.set === 'volume') { settings.volume = +e.target.value; saveSettings(); }
   }
