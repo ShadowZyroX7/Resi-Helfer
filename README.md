@@ -19,6 +19,7 @@ Alle Funktionen lassen sich einzeln an- und ausschalten. Dafür gibt es links ne
 - **Einsatz-Countdown:** Restzeit neben laufenden Einsätzen.
 - **Einsatzinfos:** Mögliche Vergütung direkt in der Einsatzliste.
 - **Einsatzliste sortieren:** Wie im Spiel, nach Alarmierung, Restzeit, Vergütung oder Entfernung zur nächsten eigenen Wache. Der Pfeil dreht die Richtung um. Einsätze und Freigaben merken sich ihre Sortierung getrennt.
+- **Kann ich den bedienen?** Ein Schild in der Einsatzliste zeigt, ob deine freien Fahrzeuge für die Mindestanforderung reichen.
 - **Eigene Fahrzeuge bei Freigaben:** Ein Symbol zeigt, wie viele deiner Fahrzeuge bei einer Verbandsfreigabe sind. Ab einer einstellbaren Anzahl gilt sie als versorgt (grün) und rutscht ans Ende der Liste.
 - **Ankunftszeit (ETA):** An jedem fahrenden eigenen Fahrzeug in der Wachenliste steht die Restfahrzeit. Gelb heißt Anfahrt zum Einsatz, pink Transport, grau Rückfahrt zur Wache. Die Uhrzeit der Ankunft zeigt der Tooltip. Im Einsatzfenster steht sie bei „Fahrzeuge auf Anfahrt“. Die Zeit stammt aus der Route, die das Spiel auf der Karte abfährt.
 - **Wachen-Notizen:** Eigene Notizen an jeder Wache.
@@ -34,6 +35,9 @@ Alle Funktionen lassen sich einzeln an- und ausschalten. Dafür gibt es links ne
 
 **Fuhrpark**
 - Alle Fahrzeuge nach Typ oder nach Wache, einklappbar, mit Anzahl je Gruppe, Status und einem ungefähren Kilometerstand je Fahrzeug. Die Kilometer misst das Skript an den Fahrtrouten, die das Spiel auf der Karte abfährt, solange die Leitstelle offen ist.
+
+**Varianten-Checker**
+- Große Einsatzvarianten mit Verdienst und Anforderungen, abgeglichen mit deinem Fuhrpark. Daten aus dem BRV Verdienst-Helfer des Bayerischen ReSi Verbunds (Stand 22.01.2026), mit Einverständnis.
 
 **Realbau**
 - **Soll/Ist pro Wache:** Trag ein, welche echten Fahrzeuge an einer Wache stehen. Das Skript vergleicht mit deinem Spielstand und zeigt, was noch fehlt und was es kostet (Preise aus dem Fahrzeug-Shop). Mit „Ist übernehmen“ startest du vom aktuellen Bestand. Pro Fahrzeug lässt sich ein Funkrufname vormerken.
