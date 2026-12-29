@@ -52,6 +52,8 @@
     personnelMulti: true,    // Wachenfenster: Mehrfachauswahl beim Personal
     planner: true,           // Kontrollzentrum: Freischalt-Planer
     speedBar: true,          // Einsatz-Tempo über der Einsatzliste
+    ccWide: false,           // Kontrollzentrum über die ganze Breite
+    ccPage: 'modules',       // zuletzt geöffnete Seite
     realbauDept: true,       // Wachenfenster: Realbau-Karte (Soll/Ist) im Reiter Fahrzeuge
     plannedInShop: true,     // Gebäude-Kauf: vorgemerkte Wachen anzeigen
     followup: true,          // Weiteralarmierung
@@ -744,17 +746,28 @@
   const speedCss = document.createElement('style');
   speedCss.textContent = `
     #rh-speed { display:flex; align-items:center; gap:8px; min-width:0; padding:8px 12px 2px; font-size:12px; color:#b1b1b1; }
-    #rh-speed > span { flex:none; }
-    #rh-speed .rh-sp-seg { flex:1; min-width:0; display:grid; grid-template-columns:repeat(auto-fit, minmax(42px, 1fr)); gap:2px; padding:3px; background:#21242b; border-radius:16px; }
-    #rh-speed button { border:0; background:transparent; color:#b1b1b1; border-radius:100px; padding:3px 2px;
-      font:700 12px Arial, sans-serif; white-space:nowrap; cursor:pointer; transition:background .15s, color .15s; }
-    #rh-speed button:hover:not(:disabled) { background:rgba(255,255,255,.1); color:#fff; }
+    #rh-speed > span, #rh-sortbar > span { flex:none; width:58px; text-align:left; }
+    #rh-speed .rh-sp-wrap { flex:1; min-width:0; container-type:inline-size; }
+    /* schmale Spalte: 4 × 2, sonst alle Stufen gleich breit in einer Reihe – nie eine einzelne Stufe in der zweiten Zeile */
+    #rh-speed .rh-sp-seg { display:grid; grid-template-columns:repeat(4, minmax(0, 1fr)); gap:2px; padding:2px; background:#21242b;
+      border:1px solid rgba(255,255,255,.1); border-radius:14px; }
+    @container (min-width: 268px) { #rh-speed .rh-sp-seg { grid-template-columns:none; grid-auto-flow:column; grid-auto-columns:minmax(0, 1fr); } }
+    #rh-speed button { display:flex; align-items:baseline; justify-content:center; height:24px; min-width:0; padding:0; border:0;
+      background:transparent; color:#ced4da; border-radius:100px; font:700 12.5px/24px Arial, sans-serif; font-variant-numeric:tabular-nums;
+      white-space:nowrap; cursor:pointer; transition:background .15s, color .15s; }
+    #rh-speed button small { margin-left:1px; font-size:9.5px; font-weight:400; opacity:.65; }
+    #rh-speed button.rh-pause { align-items:center; }
+    #rh-speed button svg { width:11px; height:11px; fill:currentColor; }
+    #rh-speed button:hover:not(:disabled):not(.rh-act) { background:rgba(255,255,255,.09); color:#fff; }
     #rh-speed button:focus-visible { outline:2px solid #fff; outline-offset:-2px; }
     #rh-speed button.rh-act { background:#28a745; color:#fff; }
+    #rh-speed button.rh-act small { opacity:.9; }
     #rh-speed button.rh-act.rh-pause { background:#FFB300; color:#21242b; }
     #rh-speed button:disabled { cursor:wait; opacity:.6; }
+    #rh-speed.rh-off > span, #rh-speed.rh-off .rh-sp-wrap { opacity:.38; filter:grayscale(1); }
+    #rh-speed.rh-off button:disabled { cursor:not-allowed; opacity:1; }
     #rh-speed .rh-sp-msg { flex:1; }
-    #rh-speed .rh-sp-msg button { padding:3px 9px; margin-left:6px; border:2px solid #b1b1b1; }
+    #rh-speed .rh-sp-msg button { display:inline-block; margin-left:6px; padding:0 9px; border:2px solid #b1b1b1; }
   `;
   document.head.appendChild(speedCss);
 
@@ -766,6 +779,11 @@
 
   const speedLabel = sec => !sec ? 'Pause' : sec < 60 ? `${sec} s`
     : sec % 60 ? `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')} min` : `${sec / 60} min`;
+
+  // kurze Beschriftung im Knopf: große Zahl, kleine Einheit
+  const PAUSE_SVG = '<svg viewBox="0 0 12 12" aria-hidden="true"><rect x="1.5" y="1" width="3.2" height="10" rx="1"/><rect x="7.3" y="1" width="3.2" height="10" rx="1"/></svg>';
+  const speedFace = sec => !sec ? PAUSE_SVG : sec < 60 ? `${sec}<small>s</small>`
+    : sec % 60 ? speedLabel(sec).replace(' min', '<small>m</small>') : `${sec / 60}<small>m</small>`;
 
   function parseSpeeds(html) {
     const doc = new DOMParser().parseFromString(html, 'text/html');
@@ -819,14 +837,18 @@
     speedBar.style.display = settings.speedBar ? '' : 'none';
     if (!settings.speedBar) return;
     const now = currentSpeed();
-    const state = JSON.stringify([speedList, now, speedBusy, speedLoading]);
+    const shared = sharedTabOpen(); // Verbandseinsätze: das Tempo gilt nur für eigene Einsätze
+    speedBar.classList.toggle('rh-off', shared);
+    speedBar.title = shared ? 'Das Tempo gilt nur für eigene Einsätze – wechsle zum Reiter „Einsätze“' : '';
+    const state = JSON.stringify([speedList, now, speedBusy, speedLoading, shared]);
     if (state === speedState) return;
     speedState = state;
     speedBar.innerHTML = speedList.length ? `<span title="Wie oft neue Einsätze kommen">Tempo</span>
-      <div class="rh-sp-seg" role="group" aria-label="Einsatzgeschwindigkeit">${speedList.map(o => `
+      <div class="rh-sp-wrap"><div class="rh-sp-seg" role="group" aria-label="Einsatzgeschwindigkeit">${speedList.map(o => `
         <button type="button" data-speed="${o.value}" aria-pressed="${o.seconds === now}"
-          class="${o.seconds === now ? 'rh-act' : ''}${o.seconds ? '' : ' rh-pause'}" ${speedBusy ? 'disabled' : ''}
-          title="${esc(o.seconds ? `Neuer Einsatz etwa alle ${o.label}` : 'Pause – keine neuen Einsätze')}" ${o.seconds ? '' : 'aria-label="Pause"'}>${o.seconds ? o.label : '❚❚'}</button>`).join('')}</div>`
+          class="${o.seconds === now ? 'rh-act' : ''}${o.seconds ? '' : ' rh-pause'}" ${speedBusy || shared ? 'disabled' : ''}
+          title="${esc(o.seconds ? `Neuer Einsatz etwa alle ${speedLabel(o.seconds)}` : 'Pause – keine neuen Einsätze')}"
+          aria-label="${esc(speedLabel(o.seconds))}">${speedFace(o.seconds)}</button>`).join('')}</div></div>`
       : `<span>Tempo</span><div class="rh-sp-msg">${speedLoading ? 'Lade Stufen …'
         : 'Stufen nicht gefunden – einmal die Tempo-Auswahl im Spiel öffnen.<button type="button" data-speed-retry>Erneut suchen</button>'}</div>`;
   }
@@ -835,7 +857,7 @@
   async function setSpeed(value) {
     const option = speedList.find(o => o.value === value);
     const center = gameCenter(), game = gameSettings();
-    if (!option || !center?.setMissionSpeed || !game || speedBusy) return;
+    if (!option || !center?.setMissionSpeed || !game || speedBusy || sharedTabOpen()) return;
     speedBusy = true;
     renderSpeed();
     try {
@@ -865,6 +887,8 @@
   });
   // wurde das Tempo im Spiel selbst geändert, zieht die Leiste nach
   setInterval(renderSpeed, 1000);
+  // beim Wechsel zwischen "Einsätze" und "Freigaben" sofort nachziehen (das Spiel schaltet erst nach dem Klick um)
+  document.querySelector('#missions .panel-headline')?.addEventListener('click', () => setTimeout(renderSpeed, 50));
   // Öffnet man die Tempo-Auswahl im Spiel, liest die Leiste die Stufen direkt aus diesem Fenster
   document.getElementById('iframe')?.addEventListener('load', e => {
     try {
@@ -1067,46 +1091,79 @@
   observe(callsPanel, checkCalls);
 
   // =====================================================================
-  // Menü: Symbol in der Kopfleiste + Modulübersicht
+  // Symbol in der Kopfleiste öffnet das Kontrollzentrum
   // =====================================================================
   const VERSION = '0.23.0';
+  // Name und Erklärung je Einstellung – gleich auf der Modul-Seite und in den Einstellungen
+  const FEATURES = {
+    speedBar:        ['Einsatz-Tempo',            'Pause, 30 s, 1 min … direkt über der Einsatzliste umstellen'],
+    missionSortBar:  ['Einsätze sortieren',       'Nach Alarmierung, Restzeit, Vergütung oder Entfernung'],
+    missionInfo:     ['Vergütung in der Liste',   'Mögliche Münzen an jedem Einsatz'],
+    countdown:       ['Restzeit-Countdown',       'Restzeit neben laufenden Einsätzen'],
+    sharedMine:      ['Mein Anteil an Freigaben', 'Wie viele deiner Fahrzeuge bei einer Freigabe sind'],
+    tabCounters:     ['Zähler an den Reitern',    'Neue und gesamte Einsätze bei „Einsätze“ und „Freigaben“'],
+    missionBox:      ['Einsatz-Check',            'Benötigte Fahrzeuge, Vergütung und Dauer'],
+    listBar:         ['Fahrzeugfilter',           '„Nur benötigte“ und Umkreis über der Fahrzeugliste'],
+    followup:        ['Weiteralarmierung',        'Gebundene Fahrzeuge vormerken – sie fahren nach Status 1/2 weiter'],
+    alarmFax:        ['Alarmfax',                 'Einsatz als Faxblatt ansehen und drucken'],
+    hotkeys:         ['Tastenkürzel',             'Eigene Tasten zum Alarmieren, Freigeben und Anlegen'],
+    missionNewFocus: ['Stichwort sofort tippen',  'Beim Einsatz anlegen steht der Cursor schon im Einsatzstichwort'],
+    statusbar:       ['Statusleiste S1–S8',       'Zähler über den Wachen, ein Klick filtert'],
+    eta:             ['Ankunftszeiten',           'Restfahrzeit fahrender Fahrzeuge in Wachenliste und Einsatz'],
+    personnel:       ['Personal an der Wache',    'Vorhandenes und benötigtes Personal in der Wachenliste'],
+    personnelMulti:  ['Personal-Mehrfachauswahl', 'Mehrere Personen auf einmal einem Fahrzeug oder Lehrgang zuordnen'],
+    buildingNotes:   ['Wachen-Notizen',           'Eigene Notizen an jeder Wache'],
+    planner:         ['Freischalt-Planer',        'Zeigt, welcher Kauf neue Einsätze freischaltet'],
+    variantCheck:    ['Varianten-Checker',        'Große Einsatzvarianten gegen deinen Fuhrpark prüfen'],
+    realbauDept:     ['Soll/Ist an der Wache',    'Karte mit Bedarf und Funkrufnamen im Wachenfenster'],
+    buyAssist:       ['Kauf-Assistent',           'Im Fahrzeug-Shop: was laut Soll fehlt, mit Funkrufnamen'],
+    plannedInShop:   ['Vorgemerkte Wachen beim Bauen', 'Name und Adresse beim Gebäudekauf übernehmen'],
+    headerStats:     ['Tagesleiste',              'Einsätze, freie Fahrzeuge und Tagesverdienst oben'],
+    vehicleUtil:     ['Fahrzeug-Auslastung',      'Alarme und Einsatzzeit je Fahrzeug erfassen'],
+    fleetKm:         ['Kilometerstand',           'Gefahrene Kilometer je Fahrzeug für den Fuhrpark erfassen'],
+    sounds:          ['Töne',                     'Ton bei Sprechwunsch und neuem Anruf'],
+    s5Title:         ['Blinkender Tab',           'Der Tab-Titel blinkt bei offenem Sprechwunsch'],
+    callDesktop:     ['Desktop-Benachrichtigung', 'Meldung bei neuem Notruf, wenn das Spiel im Hintergrund ist'],
+  };
+  // Gruppen: Modul-Seite und Einstellungen nutzen dieselben Namen in derselben Reihenfolge
+  const GROUPS = {
+    list: 'Einsatzliste', mission: 'Einsatzfenster', stations: 'Wachen & Fahrzeuge',
+    plan: 'Planung & Ausbau', stats: 'Statistik', alerts: 'Töne & Hinweise',
+  };
+  // Eine Karte kann mehrere Einstellungen zusammenfassen: [Gruppe, Einstellungen, Name?, Text?, Abschnitt mit Optionen?]
   const MODULES = [
-    ['Leitstelle', [
-      ['statusbar',     'Fahrzeug-Statusleiste', 'Zähler S1–S8 über den Wachen, Klick filtert'],
-      ['countdown',     'Einsatz-Countdown',     'Restzeit neben laufenden Einsätzen'],
-      ['missionInfo',   'Einsatzinfos',          'Vergütung in der Einsatzliste'],
-      ['speedBar',      'Einsatz-Tempo',         'Pause, 30 s, 1 min … direkt über der Einsatzliste umstellen'],
-      ['planner',       'Freischalt-Planer',     'Seite im Kontrollzentrum: welcher Kauf aus dem Realbau Einsätze freischaltet'],
-      ['missionSortBar','Einsatzliste sortieren', 'Alarmierung, Restzeit, Vergütung oder Entfernung – mit Richtungspfeil'],
-      ['variantCheck',  'Varianten-Checker', 'Seite im Kontrollzentrum: große Varianten gegen deinen Fuhrpark prüfen'],
-      ['sharedMine',    'Eigene Fahrzeuge bei Freigaben', 'Zeigt, wie viele deiner Fahrzeuge bei einer Freigabe sind'],
-      ['buildingNotes', 'Wachen-Notizen',        'Eigene Notizen an jeder Wache'],
-      ['headerStats',   'Tagesleiste',           'Einsätze, freie Fahrzeuge und Tagesverdienst oben'],
-      ['vehicleUtil',   'Fahrzeug-Auslastung',   'Erfasst Alarme und Einsatzzeit je Fahrzeug für die Statistik'],
-      ['tabCounters',   'Reiter-Zähler',         'Neue und gesamte Einsätze an „Einsätze“ und „Freigaben“'],
-      ['personnel',     'Personal',              'Vorhandenes und benötigtes Personal pro Wache'],
-      ['personnelMulti','Personal-Mehrfachauswahl', 'Mehrere Personen auf einmal einem Fahrzeug oder Lehrgang zuordnen'],
-      ['realbauDept',   'Realbau im Wachenfenster', 'Soll/Ist und Funkrufnamen direkt bei der Wache'],
-      ['plannedInShop', 'Vorgemerkte Wachen beim Kauf', 'Name und Adresse beim Bau einer neuen Wache kopieren oder eintragen'],
-      ['fleetKm',       'Kilometerstand',        'Zählt die gefahrenen Kilometer je Fahrzeug für die Seite Fuhrpark'],
-      ['eta',           'Ankunftszeit (ETA)',    'Restfahrzeit und Ankunftsuhrzeit fahrender Fahrzeuge – Wachenliste und Einsatzfenster'],
-      ['followup',      'Weiteralarmierung',     'Fahrzeuge an anderen Einsätzen vormerken – sie fahren nach Status 1/2 automatisch weiter'],
-      ['buyAssist',     'Kauf-Assistent',        'Fahrzeug-Shop: was laut Soll fehlt und welcher Funkrufname als Nächstes dran ist'],
-      ['alarmFax',      'Alarmfax',              'Einsatz als Faxblatt mit Einsatzort, Meldung und alarmierten Einheiten – auch zum Drucken'],
-    ]],
-    ['Alarme', [
-      ['sounds',        'Töne',                  'Sprechwunsch- und Anruf-Ton – einzeln unter Einstellungen › Töne'],
-      ['s5Title',       'Sprechwunsch im Tab',   'Tab-Titel blinkt bei offenem Sprechwunsch'],
-      ['callDesktop',   'Desktop-Hinweis',       'Benachrichtigung bei Notruf im Hintergrund'],
-    ]],
-    ['Einsatzfenster', [
-      ['missionBox',    'Einsatz-Check',         'Benötigte Fahrzeuge, Vergütung, Dauer'],
-      ['listBar',       'Listenfilter',          '„Nur benötigte“ und Umkreis'],
-      ['hotkeys',       'Einsatz-Hotkeys',       'Eigene Tasten fürs Alarmieren, Freigeben und Anlegen'],
-      ['missionNewFocus','Stichwort fokussieren', 'Beim Einsatz anlegen steht der Cursor sofort im Einsatzstichwort'],
-    ]],
-  ];
-  const ALL_KEYS = MODULES.flatMap(([, items]) => items.map(i => i[0]));
+    ['list',     ['speedBar']],
+    ['list',     ['missionSortBar']],
+    ['list',     ['missionInfo', 'countdown'], 'Vergütung & Restzeit', 'Münzen und Countdown direkt an jedem Einsatz', 'list'],
+    ['list',     ['sharedMine'], null, null, 'list'],
+    ['list',     ['tabCounters']],
+    ['mission',  ['missionBox'], null, null, 'mission'],
+    ['mission',  ['listBar'], null, null, 'mission'],
+    ['mission',  ['followup']],
+    ['mission',  ['alarmFax']],
+    ['mission',  ['hotkeys'], null, null, 'keys'],
+    ['mission',  ['missionNewFocus']],
+    ['stations', ['statusbar'], null, null, 'stations'],
+    ['stations', ['eta']],
+    ['stations', ['personnel', 'personnelMulti'], 'Personal', 'Bedarf je Wache sehen und Personal gesammelt zuordnen', 'stations'],
+    ['stations', ['buildingNotes']],
+    ['plan',     ['planner']],
+    ['plan',     ['variantCheck']],
+    ['plan',     ['realbauDept', 'buyAssist', 'plannedInShop'], 'Realbau im Spiel', 'Soll/Ist an der Wache, Hilfe beim Kaufen und beim Bauen', 'plan'],
+    ['stats',    ['headerStats'], null, null, 'stats'],
+    ['stats',    ['vehicleUtil', 'fleetKm'], 'Auslastung & Kilometer', 'Erfasst je Fahrzeug Einsatzzeit und gefahrene Kilometer', 'stats'],
+    ['alerts',   ['sounds'], null, null, 'alerts'],
+    ['alerts',   ['s5Title']],
+    ['alerts',   ['callDesktop']],
+  ].map(([group, keys, name, desc, options]) => ({
+    group, keys, options, name: name || FEATURES[keys[0]][0], desc: desc || FEATURES[keys[0]][1],
+  }));
+  const moduleState = m => m.keys.filter(k => settings[k]).length;
+  // Frühere Namen, damit die Suche sie weiterhin findet
+  const OLD_BY_KEY = { statusbar: 'Fahrzeug-Statusleiste', countdown: 'Einsatz-Countdown', missionInfo: 'Einsatzinfos', missionSortBar: 'Einsatzliste sortieren',
+    sharedMine: 'Eigene Fahrzeuge bei Freigaben', tabCounters: 'Reiter-Zähler', listBar: 'Listenfilter', hotkeys: 'Einsatz-Hotkeys',
+    missionNewFocus: 'Stichwort fokussieren', realbauDept: 'Realbau im Wachenfenster', plannedInShop: 'Vorgemerkte Wachen beim Kauf',
+    eta: 'Ankunftszeit ETA', s5Title: 'Sprechwunsch im Tab', callDesktop: 'Desktop-Hinweis' };
 
   const ICON = `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2"
       stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -1118,71 +1175,19 @@
     #rh-navbtn { display:flex; align-items:center; margin-right:16px; cursor:pointer; color:inherit;
       position:relative; transition:opacity .15s; }
     #rh-navbtn:hover { opacity:.8; }
-    #rh-navbtn:hover, #rh-navbtn.rh-open { opacity:1; color:#28a745; }
-
-    #rh-menu { position:fixed; z-index:100000; width:310px; background:#282c35; border:1px solid rgba(255,255,255,.14);
-      border-radius:12px; box-shadow:0 14px 40px rgba(0,0,0,.55); color:#fff; font-size:13px; overflow:hidden;
-      animation:rh-pop .12s ease-out; }
-    @keyframes rh-pop { from { opacity:0; transform:translateY(-4px); } }
-    #rh-menu .rh-m-head { display:flex; gap:11px; align-items:center; padding:14px;
-      background:radial-gradient(circle at 0 0, rgba(40,167,69,.20), transparent 70%); border-bottom:1px solid rgba(255,255,255,.07); }
-    #rh-menu .rh-m-logo { width:34px; height:34px; flex:none; border-radius:9px; background:#28a745; color:#fff;
-      display:grid; place-items:center; }
-    #rh-menu .rh-m-title { font-weight:700; font-size:15px; }
-    #rh-menu .rh-m-sub { font-size:11px; color:#868e96; }
-    #rh-menu .rh-m-ver { margin-left:auto; align-self:flex-start; font-size:10px; padding:2px 7px; border-radius:999px;
-      background:rgba(255,255,255,.07); color:#adb5bd; font-variant-numeric:tabular-nums; }
-    #rh-menu .rh-m-scroll { max-height:52vh; overflow:auto; padding:4px 0 6px; }
-    /* ---- Rettungssimulator-Design ---- */
-    #rh-navbtn:hover, #rh-navbtn.rh-open { color:#fff; }
-    #rh-menu { background:#282c35; border:0; border-radius:15px; box-shadow:0 3px 3px rgba(0,0,0,.13), 0 12px 34px rgba(0,0,0,.45); font-family:"Segoe UI", sans-serif; }
-    #rh-menu .rh-m-head { background:#DB1111; border-bottom:0; padding:12px 14px; }
-    #rh-menu .rh-m-logo { background:rgba(0,0,0,.22); color:#fff; border-radius:100px; }
-    #rh-menu .rh-m-sub { color:rgba(255,255,255,.82); }
-    #rh-menu .rh-m-ver { background:rgba(0,0,0,.25); color:#fff; }
-
+    #rh-navbtn:hover { opacity:1; }
+    /* Schmale Wachenliste (Spiel-Fenster offen): Plaketten in die nächste Zeile, statt den Namen zu zerquetschen */
+    #departments .card-headline:has(.rh-pers, .rh-note-btn) { flex-wrap:wrap; }
+    #departments .card-headline:has(.rh-pers, .rh-note-btn) > .frame-opener { flex:1 1 100px; min-width:100px; }
+    #departments .card-headline:has(.rh-pers, .rh-note-btn) > .card-tools { margin-left:auto; }
     /* ---- Update-Hinweis ---- */
+    #rh-navbtn.rh-open { color:#28a745; }
     #rh-navbtn .rh-upd-badge { display:none; position:absolute; top:-7px; right:-14px; background:#28a745; color:#fff;
       border-radius:20px; padding:.9px 4.5px; font:700 9px/1.25 Arial, sans-serif; }
     #rh-navbtn.rh-upd .rh-upd-badge { display:block; }
-    #rh-menu .rh-m-pages { display:flex; flex-direction:column; padding:6px; max-height:65vh; overflow:auto; }
-    #rh-menu .rh-m-pages button { display:flex; align-items:center; gap:12px; width:100%; padding:8px 10px; background:transparent; border:0;
-      border-radius:10px; color:#dee2e6; text-align:left; cursor:pointer; }
-    #rh-menu .rh-m-pages button:hover, #rh-menu .rh-m-pages button:focus-visible { background:rgba(255,255,255,.08); }
-    #rh-menu .rh-m-pages svg { flex:none; width:18px; height:18px; color:#28a745; }
-    #rh-menu .rh-m-pages span { flex:1; min-width:0; }
-    #rh-menu .rh-m-pages b { display:block; font-size:13px; color:#fff; }
-    #rh-menu .rh-m-pages small { display:block; font-size:11px; color:#adb5bd; }
-    #rh-menu .rh-m-pages i { font-style:normal; color:#6c757d; font-size:16px; }
-    #rh-menu .rh-m-update { display:flex; align-items:center; gap:10px; margin:14px 14px 0; padding:10px 12px;
-      background:#21242b; border-radius:12.5px; box-shadow:inset 3px 0 0 #28a745; }
-    #rh-menu .rh-m-update div { flex:1; min-width:0; }
-    #rh-menu .rh-m-update b { display:block; font-size:13px; }
-    #rh-menu .rh-m-update small { color:#b1b1b1; font-size:11.5px; }
-    #rh-menu .rh-m-update button, #rh-cc .rh-upd-btn { cursor:pointer; border:2px solid #28a745; background:transparent; color:#28a745;
-      border-radius:100px; font:700 12px Arial, sans-serif; padding:4px 12px; white-space:nowrap; }
-    #rh-menu .rh-m-update button:hover, #rh-cc .rh-upd-btn:hover { background:#28a745; color:#fff; }
-    #rh-cc .rh-cc-updbox .rh-upd-btn { display:block; width:100%; margin-bottom:10px; }
-    #rh-menu .rh-m-group { display:flex; justify-content:space-between; padding:10px 14px 3px; font-size:10px;
-      letter-spacing:.08em; text-transform:uppercase; color:#6c757d; font-weight:700; }
-    #rh-menu .rh-m-row { display:flex; align-items:center; gap:10px; padding:7px 14px; cursor:pointer; user-select:none; }
-    #rh-menu .rh-m-row:hover { background:rgba(255,255,255,.05); }
-    #rh-menu .rh-m-text { min-width:0; }
-    #rh-menu .rh-m-name { font-weight:500; }
-    #rh-menu .rh-m-desc { font-size:11px; color:#7d858f; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-    #rh-menu .rh-sw { margin-left:auto; flex:none; width:30px; height:17px; border-radius:999px; background:rgba(255,255,255,.14);
-      position:relative; transition:background .15s; }
-    #rh-menu .rh-sw::after { content:''; position:absolute; top:2px; left:2px; width:13px; height:13px; border-radius:50%;
-      background:#adb5bd; transition:left .15s, background .15s; }
-    #rh-menu .rh-on .rh-sw { background:#28a745; }
-    #rh-menu .rh-on .rh-sw::after { left:15px; background:#fff; }
-    #rh-menu .rh-m-foot { border-top:1px solid rgba(255,255,255,.07); padding:10px 14px 12px; display:flex; flex-direction:column; gap:9px; }
-    #rh-menu .rh-m-vol { display:flex; align-items:center; gap:10px; font-size:12px; color:#adb5bd; }
-    #rh-menu .rh-m-vol input { flex:1; accent-color:#28a745; }
-    #rh-menu .rh-m-btns { display:flex; gap:6px; }
-    #rh-menu .rh-m-btns button { flex:1; cursor:pointer; border:1px solid rgba(255,255,255,.14); background:transparent; color:#ced4da;
-      border-radius:6px; padding:4px 0; font-size:12px; }
-    #rh-menu .rh-m-btns button:hover { border-color:#28a745; color:#fff; }
+    #rh-cc .rh-upd-btn { cursor:pointer; border:3px solid #28a745; background:transparent; color:#28a745;
+      border-radius:100px; font:700 12px Arial, sans-serif; padding:3px 12px; white-space:nowrap; }
+    #rh-cc .rh-upd-btn:hover { background:#28a745; color:#fff; }
   `;
   document.head.appendChild(menuCss);
 
@@ -1209,26 +1214,7 @@
     if (settings.personnel && !buildingInfo.size) loadBuildings(); else decoratePersonnel();
   }
 
-  function renderMenu(menu) {
-    const active = ALL_KEYS.filter(k => settings[k]).length;
-    menu.innerHTML = `
-      <div class="rh-m-head">
-        <div class="rh-m-logo">${ICON}</div>
-        <div><div class="rh-m-title">ReSi-Helfer</div><div class="rh-m-sub">${active} von ${ALL_KEYS.length} Modulen aktiv</div></div>
-        <span class="rh-m-ver">v${VERSION}</span>
-      </div>
-      ${updateAvailable() ? `
-      <div class="rh-m-update">
-        <div><b>Update verfügbar</b><small>v${VERSION} → v${latestVersion}</small></div>
-        <button data-update>Installieren</button>
-      </div>` : ''}
-      <div class="rh-m-pages">
-        ${ccPages().filter(([key]) => (key !== 'variants' || settings.variantCheck) && (key !== 'planner' || settings.planner)).map(([key, name, desc, icon]) => `
-          <button type="button" data-open="${key}">${icon}<span><b>${name}</b><small>${desc}</small></span><i>›</i></button>`).join('')}
-      </div>`;
-  }
-
-  // Alle Seiten des Kontrollzentrums – Menü und Seitenleiste nutzen dieselbe Liste.
+  // Alle Seiten des Kontrollzentrums – die Reiterleiste nutzt diese Liste.
   // Als Funktion, weil die Symbole erst weiter unten definiert sind.
   const ccPages = () => [
     ['modules',  'Module',        'Funktionen an- und ausschalten', GRID_ICON],
@@ -1240,36 +1226,10 @@
     ['settings', 'Einstellungen', 'Werte, Sicherung, Zurücksetzen', SETTINGS_ICON],
   ];
 
-  function closeMenu() {
-    document.getElementById('rh-menu')?.remove();
-    navBtn.classList.remove('rh-open');
-  }
-
-  function openMenu() {
-    const menu = document.createElement('div');
-    menu.id = 'rh-menu';
-    renderMenu(menu);
-    document.body.appendChild(menu);
-    const r = navBtn.getBoundingClientRect();
-    menu.style.top = (r.bottom + 10) + 'px';
-    menu.style.left = Math.max(8, Math.min(window.innerWidth - menu.offsetWidth - 8, r.right - menu.offsetWidth + 20)) + 'px';
-    navBtn.classList.add('rh-open');
-
-    menu.addEventListener('click', e => {
-      if (e.target.closest('[data-update]')) { closeMenu(); return installUpdate(); }
-      const page = e.target.closest('[data-open]')?.dataset.open;
-      if (page) { closeMenu(); openCenter(page); }
-    });
-  }
-
   navBtn.addEventListener('click', e => {
     e.stopPropagation();
-    document.getElementById('rh-menu') ? closeMenu() : openMenu();
+    document.getElementById('rh-cc') ? closeCenter() : openCenter(settings.ccPage);
   });
-  document.addEventListener('mousedown', e => {
-    if (!e.target.closest('#rh-menu, #rh-navbtn')) closeMenu();
-  });
-  document.addEventListener('keydown', e => { if (e.key === 'Escape') closeMenu(); });
 
   // =====================================================================
   // Update-Hinweis: prüft auf GitHub, ob es eine neuere Version gibt
@@ -1306,8 +1266,6 @@
     }
     navBtn.classList.toggle('rh-upd', updateAvailable());
     navBtn.title = updateAvailable() ? `ReSi-Helfer – Update auf v${latestVersion} verfügbar` : 'ReSi-Helfer';
-    const menu = document.getElementById('rh-menu');
-    if (menu) renderMenu(menu);
     if (document.getElementById('rh-cc')) renderCenter();
   }
   // Tampermonkey erkennt den .user.js-Link und zeigt seine Installationsseite
@@ -1745,6 +1703,7 @@
     realbauDept:   '<path d="M3 21V9l9-6 9 6v12"/><path d="M9 21v-6h6v6"/>',
     personnel:     '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.5a3.5 3.5 0 0 1 0 7M21.5 20a6.5 6.5 0 0 0-4-6"/>',
     hotkeys:       '<rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/>',
+    gear:          '<circle cx="12" cy="12" r="3.2"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M18.7 5.3l-2.1 2.1M7.4 16.6l-2.1 2.1"/>',
     missionNewFocus:'<rect x="3" y="7" width="18" height="10" rx="2"/><path d="M8 10v4"/>',
   };
   const modIcon = k => `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"
@@ -1752,121 +1711,94 @@
 
   const ccCss = document.createElement('style');
   ccCss.textContent = `
-    #rh-cc { position:fixed; inset:0; z-index:100001; display:grid; place-items:center; background:rgba(8,10,13,.62);
-      backdrop-filter:blur(3px); animation:rh-fade .15s ease-out; }
-    @keyframes rh-fade { from { opacity:0; } }
-    #rh-cc .rh-cc-win { display:grid; grid-template-columns:220px 1fr; width:min(1040px,94vw); height:min(700px,90vh);
-      background:#21242b; border:1px solid rgba(255,255,255,.14); border-radius:16px; overflow:hidden; color:#fff; font-size:13px;
-      box-shadow:0 24px 80px rgba(0,0,0,.6); animation:rh-rise .18s ease-out; text-align:left; }
+    /* ---- Fenster im Spielraster, gebaut wie die Fenster des Spiels ---- */
+    #mainarea #rh-cc { grid-area:1 / 2 / 4 / 5; z-index:50; }
+    #mainarea.rh-cc-wide #rh-cc { grid-area:1 / 1 / 4 / 5; }
+    #mainarea.rh-cc-beside #rh-cc { grid-area:1 / 1 / 4 / 4; }
+    #mainarea.rh-cc-open > :is(#calls, #chat, #missions, #radio, #iframe) { display:none !important; }
+    #mainarea.rh-cc-open:not(.rh-cc-beside) > #departments { display:none !important; }
+    #rh-cc { display:flex; flex-direction:column; min-width:0; min-height:0; box-sizing:border-box; overflow:hidden; padding:10px;
+      background:#282c35; color:#fff; border-radius:15px; box-shadow:0 3px 3px rgba(0,0,0,.13), 0 3px 9px 1px rgba(0,0,0,.23);
+      font:13px "Segoe UI", sans-serif; text-align:left; }
+    #rh-cc.rh-float { position:fixed; inset:55px 6px 6px; z-index:100001; }
     #rh-cc h2, #rh-cc h3, #rh-cc h4, #rh-cc p { text-align:left; }
-    @keyframes rh-rise { from { transform:translateY(8px) scale(.99); opacity:0; } }
+    #rh-cc .rh-cc-head { display:flex; align-items:flex-start; gap:12px; background:#21242b; border-radius:15px; padding:10px 12px 10px 14px; margin-bottom:10px; }
+    #rh-cc .rh-cc-titles { flex:1; min-width:0; }
+    #rh-cc .rh-cc-head h2 { margin:0; font-size:25px; font-weight:600; line-height:1.3; }
+    #rh-cc .rh-cc-head p { margin:1px 0 0; font-size:15px; font-weight:200; }
+    #rh-cc .rh-cc-actions { display:flex; align-items:center; gap:4px; }
+    #rh-cc .rh-cc-iconbtn { width:32px; height:32px; display:grid; place-items:center; border:0; border-radius:50%; background:transparent; color:#fff; padding:0; cursor:pointer; }
+    #rh-cc .rh-cc-iconbtn:hover { background:rgba(255,255,255,.1); }
+    #rh-cc.rh-float .rh-cc-size { display:none; }
+    @media (max-width: 768px) { /* Handy: ein einziges Feld, wie die Ansichten des Spiels */
+      #mainarea[id] #rh-cc { grid-area:1 / 1 / 2 / 2; }
+      #mainarea[id].rh-cc-open > #departments { display:none !important; }
+      #rh-cc .rh-cc-size { display:none; }
+    }
+    #rh-cc .rh-cc-side { display:flex; flex:none; background:#DB1111; border-radius:15px 15px 0 0; overflow:hidden; container-type:inline-size; }
+    #rh-cc .rh-cc-nav { flex:1 1 auto; min-width:0; height:40px; display:flex; align-items:center; justify-content:center; gap:7px; border:0;
+      border-bottom:2px solid transparent; background:transparent; color:#fff; font:600 13px "Segoe UI", sans-serif; cursor:pointer; padding:0 4px; }
+    #rh-cc .rh-cc-nav span { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+    #rh-cc .rh-cc-nav svg { flex:none; width:16px; height:16px; }
+    #rh-cc .rh-cc-nav:hover { background:rgba(0,0,0,.14); }
+    #rh-cc .rh-cc-nav.rh-act { border-bottom-color:#fff; background:rgba(0,0,0,.2); }
+    #rh-cc .rh-cc-nav:focus-visible { outline:2px solid #fff; outline-offset:-3px; }
+    @container (max-width: 760px) { #rh-cc .rh-cc-nav span { display:none; } #rh-cc .rh-cc-nav svg { width:19px; height:19px; } }
+    #rh-cc .rh-cc-body { flex:1 1 auto; min-height:0; overflow-y:auto; overscroll-behavior:contain; padding:14px 6px 8px 2px; container-type:inline-size; }
+    #rh-cc .rh-pin { flex:none; display:inline-grid; place-items:center; width:24px; height:24px; padding:0; border:0; border-radius:50%; background:transparent; color:inherit; cursor:pointer; }
+    #rh-cc .rh-pin svg { width:15px; height:15px; }
+    #rh-cc .rh-pin:hover { background:rgba(255,255,255,.18); }
 
-    #rh-cc .rh-cc-side { display:flex; flex-direction:column; background:#21242b; border-right:1px solid rgba(255,255,255,.07); padding:18px 12px; }
-    #rh-cc .rh-cc-brand { display:flex; gap:10px; align-items:center; padding:0 6px 18px; }
-    #rh-cc .rh-cc-logo { width:36px; height:36px; border-radius:10px; background:#28a745; color:#fff; display:grid; place-items:center; }
-    #rh-cc .rh-cc-brand b { display:block; font-size:15px; }
-    #rh-cc .rh-cc-brand small { color:#868e96; font-size:11px; }
-    #rh-cc .rh-cc-nav { display:flex; align-items:center; gap:10px; padding:9px 12px; margin:2px 0; border-radius:8px; cursor:pointer;
-      color:#adb5bd; user-select:none; }
-    #rh-cc .rh-cc-nav:hover { background:rgba(255,255,255,.08); color:#fff; }
-    #rh-cc .rh-cc-nav.rh-act { background:rgba(40,167,69,.14); color:#fff; box-shadow:inset 3px 0 0 #28a745; }
-    #rh-cc .rh-cc-nav .rh-cc-count { margin-left:auto; font-size:11px; color:#868e96; }
-    #rh-cc .rh-cc-sidefoot { margin-top:auto; padding:12px 8px 0; border-top:1px solid rgba(255,255,255,.07); font-size:11px; color:#6c757d; line-height:1.6; }
-    #rh-cc .rh-cc-meter { height:5px; border-radius:3px; background:rgba(255,255,255,.07); overflow:hidden; margin:6px 0 2px; }
-    #rh-cc .rh-cc-meter i { display:block; height:100%; background:#28a745; }
-
-    /* min-height:0 ist nötig, sonst wächst der Inhalt über das Fenster hinaus und lässt sich nicht scrollen */
-    #rh-cc .rh-cc-win { grid-template-rows:minmax(0,1fr); }
-    #rh-cc .rh-cc-side, #rh-cc .rh-cc-main { min-height:0; }
-    #rh-cc .rh-cc-main { display:flex; flex-direction:column; min-width:0; overflow:hidden; }
-    #rh-cc .rh-cc-head { display:flex; align-items:flex-start; gap:12px; padding:20px 24px 14px; border-bottom:1px solid rgba(255,255,255,.08); }
-    #rh-cc .rh-cc-head h2 { margin:0; font-size:20px; font-weight:700; }
-    #rh-cc .rh-cc-head p { margin:3px 0 0; color:#868e96; font-size:12.5px; }
-    #rh-cc .rh-cc-close { margin-left:auto; width:32px; height:32px; border-radius:8px; display:grid; place-items:center; cursor:pointer;
-      color:#adb5bd; font-size:18px; }
-    #rh-cc .rh-cc-close:hover { background:rgba(255,255,255,.08); color:#fff; }
-    #rh-cc .rh-cc-body { flex:1 1 auto; min-height:0; overflow-y:auto; overscroll-behavior:contain; padding:18px 24px 24px; }
-
+    /* ---- Bausteine der Seiten ---- */
     #rh-cc .rh-cc-tools { display:flex; gap:8px; align-items:center; margin-bottom:16px; flex-wrap:wrap; }
-    #rh-cc .rh-cc-search { flex:1; min-width:180px; background:#21242b; border:1px solid rgba(255,255,255,.14); border-radius:8px; padding:7px 11px;
-      color:#fff; font:inherit; outline:none; }
+    #rh-cc .rh-cc-search { flex:1; min-width:180px; background:#21242b; border:2px solid transparent; border-radius:100px; padding:6px 16px; color:#fff; font:inherit; outline:none; }
     #rh-cc .rh-cc-search:focus { border-color:#28a745; }
-    #rh-cc .rh-cc-chip { cursor:pointer; padding:5px 11px; border-radius:999px; border:1px solid rgba(255,255,255,.14); color:#adb5bd; font-size:12px; user-select:none; }
-    #rh-cc .rh-cc-chip.rh-act { border-color:#28a745; color:#fff; background:rgba(40,167,69,.14); }
+    #rh-cc .rh-cc-chip, #rh-cc .rh-btn { cursor:pointer; border:3px solid #707070; background:transparent; color:#b1b1b1; border-radius:100px;
+      font:700 12px Arial, sans-serif; padding:4px 14px; user-select:none; transition:.2s; }
+    #rh-cc .rh-btn:hover, #rh-cc .rh-cc-chip:hover { border-color:#b1b1b1; color:#fff; }
+    #rh-cc .rh-cc-chip.rh-act { border-color:#28a745; background:#28a745; color:#fff; }
+    #rh-cc .rh-btn.rh-danger { border-color:#DB1111; color:#ff6b6b; }
+    #rh-cc .rh-btn.rh-danger:hover { background:#DB1111; color:#fff; }
+    #rh-cc .rh-btn[disabled] { opacity:.5; cursor:default; }
 
-    #rh-cc .rh-cc-group { margin:6px 0 10px; font-size:11px; font-weight:700; letter-spacing:.08em; text-transform:uppercase; color:#6c757d; }
-    #rh-cc .rh-cc-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(230px,1fr)); gap:12px; margin-bottom:22px; }
-    #rh-cc .rh-cc-card { position:relative; display:flex; flex-direction:column; gap:10px; padding:14px; border-radius:12px;
-      background:#21242b; border:1px solid rgba(255,255,255,.07); cursor:pointer; user-select:none; transition:border-color .15s, background .15s, transform .15s; }
-    #rh-cc .rh-cc-card:hover { transform:translateY(-1px); border-color:rgba(255,255,255,.14); }
-    #rh-cc .rh-cc-card.rh-on { border-color:rgba(40,167,69,.55); background:linear-gradient(180deg, rgba(40,167,69,.08), #21242b 60%); }
-    #rh-cc .rh-cc-card-top { display:flex; align-items:center; justify-content:space-between; }
-    #rh-cc .rh-cc-ico { width:40px; height:40px; border-radius:11px; display:grid; place-items:center; background:rgba(255,255,255,.07); color:#868e96; transition:.15s; }
+    #rh-cc .rh-cc-group { margin:4px 0 10px; font-size:22px; font-weight:400; }
+    #rh-cc .rh-cc-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(190px,1fr)); gap:12px; margin-bottom:22px; }
+    /* Module als Karten wie im Gebäude-Shop: oben Symbol, unten ein Balken */
+    #rh-cc .rh-cc-card { display:flex; flex-direction:column; overflow:hidden; border-radius:15px; background:#21242b; text-align:center; cursor:pointer;
+      user-select:none; box-shadow:0 3px 6px rgba(0,0,0,.25); transition:transform .15s; }
+    #rh-cc .rh-cc-card:hover { transform:translateY(-2px); }
+    #rh-cc .rh-cc-card { position:relative; }
+    #rh-cc .rh-cc-gear { position:absolute; top:8px; right:8px; width:28px; height:28px; display:grid; place-items:center; padding:0; border:0;
+      border-radius:50%; background:transparent; color:#8b919c; cursor:pointer; }
+    #rh-cc .rh-cc-gear:hover { background:rgba(255,255,255,.1); color:#fff; }
+    #rh-cc .rh-cc-card.rh-part .rh-cc-ico { background:#28a745; color:#fff; }
+    #rh-cc .rh-cc-card.rh-part .rh-cc-state { background:#1f6f34; color:#fff; }
+    #rh-cc .rh-cc-card-top { display:grid; place-items:center; padding:14px 0 6px; }
+    #rh-cc .rh-cc-card-top .rh-sw { display:none; }
+    #rh-cc .rh-cc-ico { width:44px; height:44px; border-radius:50%; display:grid; place-items:center; background:#3c414b; color:#b1b1b1; transition:.2s; }
     #rh-cc .rh-on .rh-cc-ico { background:#28a745; color:#fff; }
-    #rh-cc .rh-cc-card h4 { margin:0; font-size:14px; font-weight:600; }
-    #rh-cc .rh-cc-card p { margin:0; color:#868e96; font-size:12px; line-height:1.45; }
-    #rh-cc .rh-cc-state { font-size:11px; font-weight:600; color:#6c757d; }
-    #rh-cc .rh-on .rh-cc-state { color:#28a745; }
+    #rh-cc .rh-cc-card h4 { margin:2px 10px 0; font-size:14px; font-weight:700; text-align:center; }
+    #rh-cc .rh-cc-card p { margin:2px 12px 12px; color:#b1b1b1; font-size:12px; line-height:1.4; text-align:center; }
+    #rh-cc .rh-cc-state { margin-top:auto; padding:5px; background:#3c414b; color:#ced4da; font-size:12.5px; font-weight:600; }
+    #rh-cc .rh-on .rh-cc-state { background:#28a745; color:#fff; }
 
-    #rh-cc .rh-sw { flex:none; width:34px; height:19px; border-radius:999px; background:rgba(255,255,255,.14); position:relative; transition:background .15s; }
-    #rh-cc .rh-sw::after { content:''; position:absolute; top:2px; left:2px; width:15px; height:15px; border-radius:50%;
-      background:#adb5bd; transition:left .15s, background .15s; }
-    #rh-cc .rh-on > .rh-sw, #rh-cc .rh-on .rh-cc-card-top .rh-sw { background:#28a745; }
-    #rh-cc .rh-on > .rh-sw::after, #rh-cc .rh-on .rh-cc-card-top .rh-sw::after { left:17px; background:#fff; }
+    #rh-cc .rh-sw { flex:none; width:34px; height:19px; border-radius:999px; background:#3c414b; position:relative; transition:background .15s; }
+    #rh-cc .rh-sw::after { content:''; position:absolute; top:2px; left:2px; width:15px; height:15px; border-radius:50%; background:#fff; transition:left .15s; }
+    #rh-cc .rh-on > .rh-sw { background:#28a745; }
+    #rh-cc .rh-on > .rh-sw::after { left:17px; }
 
-    #rh-cc .rh-cc-sec { margin-bottom:22px; }
-    #rh-cc .rh-cc-sec h3 { margin:0 0 8px; font-size:13px; font-weight:700; color:#ced4da; display:flex; align-items:center; gap:8px; }
-    #rh-cc .rh-cc-sec h3 svg { color:#28a745; }
-    #rh-cc .rh-cc-rows { border:1px solid rgba(255,255,255,.07); border-radius:12px; overflow:hidden; }
-    #rh-cc .rh-cc-row { display:flex; align-items:center; gap:16px; padding:12px 16px; background:#21242b; }
-    #rh-cc .rh-cc-row + .rh-cc-row { border-top:1px solid rgba(255,255,255,.05); }
-    #rh-cc .rh-cc-row .rh-cc-lbl { flex:1; min-width:0; }
-    #rh-cc .rh-cc-row .rh-cc-lbl b { display:block; font-weight:500; }
-    #rh-cc .rh-cc-row .rh-cc-lbl small { color:#7d858f; font-size:11.5px; }
-    #rh-cc .rh-cc-row.rh-toggle { cursor:pointer; user-select:none; }
-    #rh-cc .rh-cc-row input[type=range] { width:180px; accent-color:#28a745; }
-    #rh-cc .rh-cc-row input[type=number] { width:70px; background:#21242b; border:1px solid rgba(255,255,255,.14); border-radius:6px; color:#fff;
-      padding:5px 8px; font:inherit; text-align:right; }
-    #rh-cc .rh-btn { cursor:pointer; border:1px solid rgba(255,255,255,.14); background:transparent; color:#dee2e6; border-radius:8px; padding:6px 12px; font-size:12px; }
-    #rh-cc .rh-btn:hover { border-color:#28a745; color:#fff; }
-    #rh-cc .rh-btn.rh-danger:hover { border-color:#DB1111; color:#ffa8a8; }
-    #rh-cc .rh-cc-btns { display:flex; gap:6px; flex-wrap:wrap; }
-    #rh-cc .rh-cc-empty { color:#6c757d; padding:30px 0; text-align:center; }
-    #rh-cc .rh-combo { white-space:nowrap; font-size:12px; color:#ced4da; }
-    #rh-cc .rh-combo em { font-style:normal; color:#28a745; }
-    #rh-cc kbd { display:inline-block; min-width:18px; padding:1px 6px; border-radius:5px; background:rgba(255,255,255,.07); border:1px solid rgba(255,255,255,.14);
-      border-bottom-width:2px; color:#fff; font:600 11.5px/17px inherit; text-align:center; }
-    #rh-cc .rh-cc-row.rh-rec { background:rgba(40,167,69,.08); box-shadow:inset 3px 0 0 #28a745; }
-    /* ---- Rettungssimulator-Design ---- */
-    #rh-cc .rh-cc-win { background:#282c35; border:0; border-radius:15px; box-shadow:0 3px 3px rgba(0,0,0,.13), 0 12px 34px rgba(0,0,0,.45); font-family:"Segoe UI", sans-serif; }
-    #rh-cc .rh-cc-side { background:#21242b; border-right:0; }
-    #rh-cc .rh-cc-logo { background:#DB1111; color:#fff; border-radius:100px; }
-    #rh-cc .rh-cc-nav { border-radius:100px; }
-    #rh-cc .rh-cc-nav:hover { background:rgba(255,255,255,.06); }
-    #rh-cc .rh-cc-nav.rh-act { background:#DB1111; color:#fff; box-shadow:none; }
-    #rh-cc .rh-cc-nav.rh-act .rh-cc-count { color:rgba(255,255,255,.85); }
-    #rh-cc .rh-cc-sidefoot { border-top:1px solid rgba(255,255,255,.08); }
-    #rh-cc .rh-cc-meter { background:#282c35; }
-    #rh-cc .rh-cc-meter i { background:#28a745; }
-    #rh-cc .rh-cc-head { border-bottom:0; padding-bottom:6px; }
-    #rh-cc .rh-cc-close:hover { background:rgba(255,255,255,.08); }
-    #rh-cc .rh-cc-search { background:#21242b; border:0; border-radius:100px; padding:8px 16px; }
-    #rh-cc .rh-cc-search:focus { box-shadow:0 0 0 2px #28a745; }
-    #rh-cc .rh-cc-chip { border:2px solid #b1b1b1; background:transparent; color:#b1b1b1; border-radius:100px; font:700 12px Arial, sans-serif; padding:4px 14px; }
-    #rh-cc .rh-cc-chip.rh-act { border-color:#28a745; color:#28a745; background:transparent; }
-    #rh-cc .rh-cc-card { background:#21242b; border:2px solid transparent; border-radius:12.5px; }
-    #rh-cc .rh-cc-card:hover { border-color:rgba(255,255,255,.15); }
-    #rh-cc .rh-cc-card.rh-on { background:#21242b; border-color:#28a745; }
-    #rh-cc .rh-cc-ico { border-radius:100px; background:#282c35; color:#b1b1b1; }
-    #rh-cc .rh-on .rh-cc-ico { background:#28a745; color:#fff; }
-    #rh-cc .rh-on .rh-cc-state { color:#28a745; }
-    #rh-cc .rh-cc-sec h3 svg { color:#DB1111; }
-    #rh-cc .rh-cc-rows { border:0; border-radius:12.5px; }
-    #rh-cc .rh-cc-row { background:#21242b; }
+    #rh-cc .rh-cc-sec { margin-bottom:18px; }
+    #rh-cc .rh-cc-sec h3 { margin:0; padding:7px 14px; border-radius:15px 15px 0 0; background:#DB1111; color:#fff; font-size:15px; font-weight:600;
+      display:flex; align-items:center; gap:8px; }
+    #rh-cc .rh-cc-rows { border-radius:0 0 15px 15px; overflow:hidden; }
+    #rh-cc .rh-cc-row { display:flex; align-items:center; gap:16px; padding:11px 16px; background:#21242b; }
     #rh-cc .rh-cc-row + .rh-cc-row { border-top:1px solid rgba(255,255,255,.06); }
-    #rh-cc .rh-cc-row.rh-rec { background:#21242b; box-shadow:inset 3px 0 0 #28a745; }
-    #rh-cc .rh-combo em { color:#28a745; }
-    #rh-cc .rh-cc-row input[type=number] { background:#282c35; border:0; border-radius:100px; padding:5px 12px; }
+    #rh-cc .rh-cc-row .rh-cc-lbl { flex:1; min-width:0; }
+    #rh-cc .rh-cc-row .rh-cc-lbl b { display:block; font-weight:600; }
+    #rh-cc .rh-cc-row .rh-cc-lbl small { color:#b1b1b1; font-size:11.5px; }
+    #rh-cc .rh-cc-row.rh-toggle { cursor:pointer; user-select:none; }
+    #rh-cc .rh-cc-row.rh-rec { box-shadow:inset 3px 0 0 #28a745; }
+    #rh-cc .rh-cc-row input[type=range] { width:180px; accent-color:#28a745; }
     #rh-cc .rh-num { display:inline-flex; align-items:center; gap:2px; background:#282c35; border-radius:100px; padding:3px; }
     #rh-cc .rh-num input[type=number] { width:46px; padding:4px 2px; background:transparent; border:0; text-align:right; color:#fff;
       font:700 13px "Segoe UI", sans-serif; -moz-appearance:textfield; appearance:textfield; }
@@ -1875,15 +1807,12 @@
     #rh-cc .rh-num-btn { width:26px; height:26px; border-radius:100px; border:2px solid #b1b1b1; background:transparent; color:#b1b1b1;
       font:700 15px/1 Arial, sans-serif; cursor:pointer; padding:0; display:grid; place-items:center; }
     #rh-cc .rh-num-btn:hover { border-color:#28a745; color:#28a745; }
-    #rh-cc .rh-cc-row input[type=range] { accent-color:#28a745; }
-    #rh-cc kbd { background:#282c35; border-color:rgba(255,255,255,.18); }
-    #rh-cc .rh-sw { background:#3c414b; }
-    #rh-cc .rh-on > .rh-sw, #rh-cc .rh-on .rh-cc-card-top .rh-sw { background:#28a745; }
-    #rh-cc .rh-btn { border:2px solid #b1b1b1; background:transparent; color:#b1b1b1; border-radius:100px; font:700 12px Arial, sans-serif; padding:4px 14px; }
-    #rh-cc .rh-btn:hover { border-color:#fff; color:#fff; }
-    #rh-cc .rh-btn.rh-danger { border-color:#DB1111; color:#DB1111; }
-    #rh-cc .rh-btn.rh-danger:hover { background:#DB1111; color:#fff; }
-    #rh-cc .rh-btn[disabled] { opacity:.5; cursor:default; }
+    #rh-cc .rh-cc-btns { display:flex; gap:6px; flex-wrap:wrap; }
+    #rh-cc .rh-cc-empty { color:#b1b1b1; padding:30px 0; text-align:center; }
+    #rh-cc .rh-combo { white-space:nowrap; font-size:12px; color:#ced4da; }
+    #rh-cc .rh-combo em { font-style:normal; color:#28a745; }
+    #rh-cc kbd { display:inline-block; min-width:18px; padding:1px 6px; border-radius:5px; background:#282c35; border:1px solid rgba(255,255,255,.18);
+      border-bottom-width:2px; color:#fff; font:600 11.5px/17px inherit; text-align:center; }
 
     /* ---- Statistik ---- */
     #rh-cc .rh-st-top { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-bottom:16px; }
@@ -1909,7 +1838,7 @@
     #rh-cc .rh-st-bar:hover i { filter:brightness(1.2); }
     #rh-cc .rh-st-bar span { margin-top:5px; font-size:10.5px; color:#b1b1b1; white-space:nowrap; }
     #rh-cc .rh-st-cols { display:grid; grid-template-columns:1fr 1fr; gap:14px; }
-    @media (max-width: 900px) { #rh-cc .rh-st-cols { grid-template-columns:1fr; } }
+    @container (max-width: 640px) { #rh-cc .rh-st-cols { grid-template-columns:1fr; } }
     #rh-cc .rh-st-li { display:flex; align-items:center; gap:10px; padding:6px 0; font-size:12.5px; }
     #rh-cc .rh-st-li + .rh-st-li { border-top:1px solid rgba(255,255,255,.06); }
     #rh-cc .rh-st-name { flex:1; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
@@ -1931,7 +1860,7 @@
 
     /* ---- Realbau ---- */
     #rh-cc .rh-rb-st { background:#21242b; border-radius:12.5px; margin-bottom:12px; overflow:hidden; }
-    #rh-cc .rh-rb-head { display:flex; align-items:center; gap:12px; padding:8px 14px; background:#DB1111; cursor:pointer; user-select:none; }
+    #rh-cc .rh-rb-head { display:flex; align-items:center; gap:12px; padding:8px 14px; background:var(--org, #DB1111); cursor:pointer; user-select:none; }
     #rh-cc .rh-rb-head b { font-size:14px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
     #rh-cc .rh-rb-prog { margin-left:auto; font-weight:700; font-variant-numeric:tabular-nums; white-space:nowrap; }
     #rh-cc .rh-rb-bar { width:110px; height:6px; border-radius:3px; background:rgba(0,0,0,.3); overflow:hidden; flex:none; }
@@ -2026,7 +1955,7 @@
       #rh-cc .rh-fl-bar i { display:block; height:100%; background:#28a745; border-radius:100px; }
       #rh-cc .rh-fl-km { text-align:right; font-weight:700; font-variant-numeric:tabular-nums; }
       #rh-cc .rh-fl-km.rh-zero { color:#6c757d; font-weight:400; }
-      @media (max-width: 760px) { #rh-cc .rh-fl-row { grid-template-columns:22px minmax(0,1fr) 70px; } #rh-cc .rh-fl-row .rh-fl-sub, #rh-cc .rh-fl-row .rh-fl-bar { display:none; } }
+      @container (max-width: 560px) { #rh-cc .rh-fl-row { grid-template-columns:22px minmax(0,1fr) 70px; } #rh-cc .rh-fl-row .rh-fl-sub, #rh-cc .rh-fl-row .rh-fl-bar { display:none; } }
     `;
     document.head.appendChild(st);
   }
@@ -2376,56 +2305,129 @@ VU mit LKW (LKW frontal gegen LKW),6.200,6,,,,2,,,1,2,,,,,1,,,,,,,4
 
   let ccPage = 'modules', ccQuery = '', ccFilter = 'all', ccRecording = null;
 
-  function closeCenter() { document.getElementById('rh-cc')?.remove(); }
+  // Das Kontrollzentrum ist ein Fenster im Spielraster – wie die Fenster des Spiels, kein Popup darüber.
+  // Die verdeckten Felder werden nur per Klasse ausgeblendet: Das Spiel setzt deren display selbst,
+  // und ein offenes Spiel-Fenster kommt so beim Schließen unverändert wieder.
+  const CC_CLASSES = ['rh-cc-open', 'rh-cc-wide', 'rh-cc-beside'];
+  let ccRestoreMap = false;
+  const gameMapFull = () => { try { return !!ControlCenter.mapFullscreen; } catch (e) { return false; } };
+  const gameFrameOpen = () => !!document.getElementById('iframe')?.getAttribute('src');
+
+  function closeCenter() {
+    const cc = document.getElementById('rh-cc');
+    if (!cc) return;
+    cc.remove();
+    document.getElementById('mainarea')?.classList.remove(...CC_CLASSES);
+    navBtn.classList.remove('rh-open');
+    if (ccRestoreMap && gameMapFull() && !gameFrameOpen()) window.toggleMap?.(true);
+    ccRestoreMap = false;
+  }
+
+  // Platz im Raster: neben der Karte, über die ganze Breite, oder neben den Wachen, wenn ein Spiel-Fenster die Karte verdeckt
+  function placeCenter() {
+    const cc = document.getElementById('rh-cc');
+    if (!cc || cc.classList.contains('rh-float')) return;
+    const area = document.getElementById('mainarea'), map = document.getElementById('map');
+    area.classList.remove(...CC_CLASSES);
+    const beside = !settings.ccWide && !!map && getComputedStyle(map).display === 'none';
+    area.classList.add('rh-cc-open');
+    if (settings.ccWide) area.classList.add('rh-cc-wide');
+    if (beside) area.classList.add('rh-cc-beside');
+    const size = cc.querySelector('.rh-cc-size');
+    size.title = settings.ccWide ? 'Karte wieder zeigen' : 'Volle Breite';
+    size.setAttribute('aria-label', size.title);
+    size.innerHTML = ccSvg(settings.ccWide ? 'M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5' : 'M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5');
+  }
+
+  const ccSvg = d => `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${d}"/></svg>`;
 
   function openCenter(page) {
-    closeCenter();
     ccPage = page || 'modules';
+    if (document.getElementById('rh-cc')) return renderCenter();
+    const area = document.getElementById('mainarea');
+    const inGrid = !!area && getComputedStyle(area).display === 'grid';
+    if (gameMapFull() && !gameFrameOpen()) { window.toggleMap?.(false); ccRestoreMap = true; }
     const cc = document.createElement('div');
     cc.id = 'rh-cc';
+    cc.className = inGrid ? '' : 'rh-float'; // schmale Ansicht ohne Raster
+    cc.setAttribute('role', 'region');
+    cc.setAttribute('aria-label', 'ReSi-Helfer');
     cc.innerHTML = `
-      <div class="rh-cc-win" role="dialog" aria-label="ReSi-Helfer Kontrollzentrum">
-        <aside class="rh-cc-side">
-          <div class="rh-cc-brand"><div class="rh-cc-logo">${ICON}</div><div><b>ReSi-Helfer</b><small>Kontrollzentrum</small></div></div>
-          ${ccPages().map(([key, name, , icon]) => `<div class="rh-cc-nav" data-page="${key}">${icon}<span>${name}</span>${
-            key === 'modules' ? '<span class="rh-cc-count"></span>' : ''}</div>`).join('')}
-          <div class="rh-cc-sidefoot"><div class="rh-cc-updbox"></div><div class="rh-cc-active"></div><div class="rh-cc-meter"><i></i></div>Version ${VERSION}</div>
-        </aside>
-        <section class="rh-cc-main">
-          <div class="rh-cc-head"><div><h2></h2><p></p></div><div class="rh-cc-close" title="Schließen (Esc)">✕</div></div>
-          <div class="rh-cc-body"></div>
-        </section>
-      </div>`;
-    document.body.appendChild(cc);
+      <div class="rh-cc-head">
+        <div class="rh-cc-titles"><h2></h2><p></p></div>
+        <div class="rh-cc-actions">
+          <span class="rh-cc-updbox"></span>
+          <button type="button" class="rh-cc-iconbtn rh-cc-size"></button>
+          <button type="button" class="rh-cc-iconbtn rh-cc-close" title="Schließen (Esc)" aria-label="Schließen">${ccSvg('M6 6l12 12M18 6L6 18')}</button>
+        </div>
+      </div>
+      <nav class="rh-cc-side">
+        ${ccPages().map(([key, name, desc, icon]) => `<button type="button" class="rh-cc-nav" data-page="${key}" title="${name} – ${desc}">${icon}<span>${
+          key === 'planner' ? 'Planer' : name}</span></button>`).join('')}
+      </nav>
+      <div class="rh-cc-body"></div>`;
+    (inGrid ? area : document.body).appendChild(cc);
+    navBtn.classList.add('rh-open');
 
-    cc.addEventListener('mousedown', e => { if (e.target === cc) closeCenter(); });
     cc.querySelector('.rh-cc-close').onclick = closeCenter;
+    cc.querySelector('.rh-cc-size').onclick = () => { settings.ccWide = !settings.ccWide; saveSettings(); placeCenter(); };
+    cc.querySelector('.rh-cc-head').addEventListener('click', e => { if (e.target.closest('[data-update]')) installUpdate(); });
     cc.querySelector('.rh-cc-side').addEventListener('click', e => {
-      if (e.target.closest('[data-update]')) return installUpdate();
       const p = e.target.closest('[data-page]')?.dataset.page;
       if (p) { ccPage = p; renderCenter(); }
     });
     cc.querySelector('.rh-cc-body').addEventListener('click', onCenterClick);
     cc.querySelector('.rh-cc-body').addEventListener('input', onCenterInput);
     cc.querySelector('.rh-cc-body').addEventListener('change', onCenterChange);
+    placeCenter();
     renderCenter();
+  }
+
+  // Öffnet oder schließt das Spiel ein eigenes Fenster (Wache, Einsatz …), macht unseres Platz
+  for (const name of ['openFrame', 'closeFrame']) {
+    const original = window[name];
+    if (typeof original === 'function') window[name] = function (...args) { closeCenter(); return original.apply(this, args); };
+  }
+  document.addEventListener('click', e => { if (e.target.closest?.('.mobile-nav-tab')) closeCenter(); }, true);
+  // Esc schließt nur unser Fenster: Das Spiel schließt seine Fenster erst beim Loslassen der Taste
+  let escWasOurs = false;
+  window.addEventListener('keydown', e => { if (e.key === 'Escape') escWasOurs = !!document.getElementById('rh-cc'); }, true);
+  window.addEventListener('keyup', e => { if (e.key === 'Escape' && escWasOurs) { escWasOurs = false; e.stopPropagation(); } }, true);
+
+  // Wache auf der Karte zeigen (das Fenster bleibt daneben offen)
+  const mapPin = loc => loc && isFinite(loc.lat) && isFinite(loc.lng)
+    ? `<button type="button" class="rh-pin" data-map="${+loc.lat},${+loc.lng}" title="Auf der Karte zeigen" aria-label="Auf der Karte zeigen">${
+      ccSvg('M12 21s-6-5.6-6-11a6 6 0 0 1 12 0c0 5.4-6 11-6 11zM12 8v4M10 10h4')}</button>` : '';
+  function showOnMap(value) {
+    const [lat, lng] = value.split(',').map(Number);
+    const map = document.getElementById('map');
+    if (settings.ccWide) { settings.ccWide = false; saveSettings(); }
+    if (window.matchMedia('(max-width: 768px)').matches) { // Handy: zur Karten-Ansicht wechseln
+      closeCenter();
+      document.querySelector('.mobile-nav-tab[tab="map"]')?.click();
+      try { setTimeout(() => { mymap.invalidateSize(); mymap.setView([lat, lng], 15); }, 150); } catch (e) { /* keine Karte */ }
+      return;
+    }
+    if (map && getComputedStyle(map).display === 'none' && gameFrameOpen()) {
+      // Ein Spiel-Fenster verdeckt die Karte: erst dieses schließen, unseres bleibt
+      const page = ccPage;
+      window.closeFrame?.();
+      openCenter(page);
+    }
+    placeCenter();
+    try { setTimeout(() => { mymap.invalidateSize(); mymap.setView([lat, lng], 15); }, 50); } catch (e) { /* keine Karte */ }
   }
 
   function renderCenter() {
     const cc = document.getElementById('rh-cc');
     if (!cc) return;
-    const active = ALL_KEYS.filter(k => settings[k]).length;
-    cc.querySelectorAll('.rh-cc-nav').forEach(n => n.classList.toggle('rh-act', n.dataset.page === ccPage));
-    cc.querySelector('.rh-cc-count').textContent = `${active}/${ALL_KEYS.length}`;
-    cc.querySelector('.rh-cc-active').textContent = `${active} von ${ALL_KEYS.length} Modulen aktiv`;
-    cc.querySelector('.rh-cc-meter i').style.width = (active / ALL_KEYS.length * 100) + '%';
     const updHtml = updateAvailable()
       ? `<button class="rh-upd-btn" data-update title="Öffnet die Tampermonkey-Installation">↑ Update auf v${latestVersion}</button>` : '';
     const updBox = cc.querySelector('.rh-cc-updbox');
     if (updBox.innerHTML !== updHtml) updBox.innerHTML = updHtml;
     const [h2, p] = [cc.querySelector('.rh-cc-head h2'), cc.querySelector('.rh-cc-head p')];
     const body = cc.querySelector('.rh-cc-body');
-    const scroll = body.scrollTop;
+    let scroll = body.scrollTop;
 
     const variantNav = cc.querySelector('[data-page="variants"]');
     if (variantNav) variantNav.style.display = settings.variantCheck ? '' : 'none';
@@ -2433,6 +2435,16 @@ VU mit LKW (LKW frontal gegen LKW),6.200,6,,,,2,,,1,2,,,,,1,,,,,,,4
     const plannerNav = cc.querySelector('[data-page="planner"]');
     if (plannerNav) plannerNav.style.display = settings.planner ? '' : 'none';
     if (ccPage === 'planner' && !settings.planner) ccPage = 'modules';
+    cc.querySelectorAll('.rh-cc-nav').forEach(n => {
+      n.classList.toggle('rh-act', n.dataset.page === ccPage);
+      n.setAttribute('aria-current', n.dataset.page === ccPage ? 'page' : 'false');
+    });
+    if (body.dataset.page !== ccPage) { // neue Seite beginnt oben und ohne Reste der alten
+      body.dataset.page = ccPage;
+      body.innerHTML = '';
+      scroll = 0;
+    }
+    if (settings.ccPage !== ccPage) { settings.ccPage = ccPage; saveSettings(); }
 
     if (ccPage === 'variants') {
       h2.textContent = 'Varianten-Checker';
@@ -2456,17 +2468,24 @@ VU mit LKW (LKW frontal gegen LKW),6.200,6,,,,2,,,1,2,,,,,1,,,,,,,4
       }
       body.querySelectorAll('.rh-cc-chip').forEach(c => c.classList.toggle('rh-act', c.dataset.filter === ccFilter));
       const q = ccQuery.trim().toLowerCase();
-      const groups = MODULES.map(([group, items]) => [group, items.filter(([k, name, desc]) =>
-        (!q || (name + ' ' + desc).toLowerCase().includes(q)) &&
-        (ccFilter === 'all' || (ccFilter === 'on') === !!settings[k]))]).filter(([, items]) => items.length);
-      body.querySelector('.rh-cc-list').innerHTML = groups.map(([group, items]) => `
-        <div class="rh-cc-group">${group}</div>
-        <div class="rh-cc-grid">${items.map(([k, name, desc]) => `
-          <div class="rh-cc-card${settings[k] ? ' rh-on' : ''}" data-k="${k}">
-            <div class="rh-cc-card-top"><div class="rh-cc-ico">${modIcon(k)}</div><span class="rh-sw"></span></div>
-            <div><h4>${name}</h4><p>${desc}</p></div>
-            <span class="rh-cc-state">${settings[k] ? 'Aktiv' : 'Aus'}</span>
-          </div>`).join('')}</div>`).join('') || '<div class="rh-cc-empty">Kein Modul gefunden.</div>';
+      const found = m => !q || [m.name, m.desc, ...m.keys.flatMap(k => [...FEATURES[k], OLD_BY_KEY[k] || ''])].join(' ').toLowerCase().includes(q);
+      const passes = m => ccFilter === 'all' || (ccFilter === 'on' ? moduleState(m) > 0 : moduleState(m) < m.keys.length);
+      const card = m => {
+        const on = moduleState(m), n = m.keys.length;
+        return `
+          <div class="rh-cc-card${on === n ? ' rh-on' : on ? ' rh-part' : ''}" data-mod="${m.keys.join(' ')}"${
+            n > 1 ? ` title="Enthält: ${m.keys.map(k => FEATURES[k][0]).join(', ')}"` : ''}>
+            ${m.options ? `<button type="button" class="rh-cc-gear" data-goto-set="${m.options}" title="Einstellungen dazu" aria-label="Einstellungen zu ${m.name}">${
+              secIcon('gear')}</button>` : ''}
+            <div class="rh-cc-card-top"><div class="rh-cc-ico">${modIcon(m.keys[0])}</div></div>
+            <div><h4>${m.name}</h4><p>${m.desc}</p></div>
+            <span class="rh-cc-state">${on === n ? 'Aktiv' : on ? `${on} von ${n} aktiv` : 'Aus'}</span>
+          </div>`;
+      };
+      body.querySelector('.rh-cc-list').innerHTML = Object.entries(GROUPS).map(([key, title]) => {
+        const items = MODULES.filter(m => m.group === key && found(m) && passes(m));
+        return items.length ? `<div class="rh-cc-group">${title}</div><div class="rh-cc-grid">${items.map(card).join('')}</div>` : '';
+      }).join('') || '<div class="rh-cc-empty">Kein Modul gefunden.</div>';
     } else if (ccPage === 'stats') {
       renderStats(body, h2, p);
     } else if (ccPage === 'realbau') {
@@ -2477,10 +2496,12 @@ VU mit LKW (LKW frontal gegen LKW),6.200,6,,,,2,,,1,2,,,,,1,,,,,,,4
       renderFleet(body, h2, p);
     } else {
       h2.textContent = 'Einstellungen';
-      p.textContent = 'Feinschliff für die Module, Töne und deine Daten.';
-      const sw = (k, label, hint) => `
+      p.textContent = 'Feineinstellungen – gruppiert wie die Module.';
+      const sw = (k, label = FEATURES[k][0], hint = FEATURES[k][1]) => `
         <div class="rh-cc-row rh-toggle${settings[k] ? ' rh-on' : ''}" data-k="${k}">
           <div class="rh-cc-lbl"><b>${label}</b><small>${hint}</small></div><span class="rh-sw"></span></div>`;
+      const sec = (id, title, icon, rows) => `
+        <div class="rh-cc-sec" data-sec="${id}"><h3>${secIcon(icon)} ${title}</h3><div class="rh-cc-rows">${rows}</div></div>`;
       // Zahlenfeld mit eigenen − / + Knöpfen statt der kleinen Browser-Pfeile
       const num = (k, min, max, step, unit) => `
         <div class="rh-num">
@@ -2489,39 +2510,30 @@ VU mit LKW (LKW frontal gegen LKW),6.200,6,,,,2,,,1,2,,,,,1,,,,,,,4
           <span class="rh-num-unit">${unit}</span>
           <button type="button" class="rh-num-btn" data-num="+" title="mehr">+</button>
         </div>`;
+      const chips = [['list', GROUPS.list], ['mission', GROUPS.mission], ['keys', 'Tastenkürzel'], ['stations', GROUPS.stations],
+        ['plan', GROUPS.plan], ['stats', GROUPS.stats], ['alerts', GROUPS.alerts], ['data', 'Daten & Updates']];
       body.innerHTML = `
-        <div class="rh-cc-sec"><h3>${secIcon('sounds')} Töne</h3><div class="rh-cc-rows">
-          ${sw('sounds', 'Töne aktiv', 'Hauptschalter für alle Töne des ReSi-Helfers – darunter einzeln wählbar')}
-          ${sw('s5Sound', 'Sprechwunsch-Ton', 'Wenn ein Fahrzeug Status 5 meldet')}
-          ${sw('callSound', 'Anruf-Ton', 'Bei jedem neuen Notruf')}
-          <div class="rh-cc-row"><div class="rh-cc-lbl"><b>Lautstärke</b><small>Gilt für alle Töne</small></div>
-            <input type="range" min="0" max="1" step="0.05" data-set="volume" value="${settings.volume}"></div>
-          <div class="rh-cc-row"><div class="rh-cc-lbl"><b>Probehören</b><small>Browser spielen Töne erst nach einem Klick auf die Seite</small></div>
-            <div class="rh-cc-btns"><button class="rh-btn" data-test="s5">▶ Sprechwunsch</button><button class="rh-btn" data-test="call">▶ Anruf</button></div></div>
-        </div></div>
-
-        <div class="rh-cc-sec"><h3>${secIcon('statusbar')} Leitstelle</h3><div class="rh-cc-rows">
-          ${sw('statusShowAll', 'Alle Status in der Statusleiste', 'Auch leere Status 5–8 anzeigen')}
+        <div class="rh-cc-tools">${chips.map(([id, t]) => `<button type="button" class="rh-cc-chip" data-goto-set="${id}">${t}</button>`).join('')}</div>
+        ${sec('list', GROUPS.list, 'missionSortBar', `
+          ${sw('missionInfo')}
+          ${sw('countdown')}
           <div class="rh-cc-row"><div class="rh-cc-lbl"><b>Countdown hervorheben</b><small>Restzeit wird grün, wenn weniger als so viele Sekunden übrig sind</small></div>
             ${num('countdownSoon', 0, 600, 5, 's')}</div>
           <div class="rh-cc-row"><div class="rh-cc-lbl"><b>Freigabe gilt als versorgt ab</b>
             <small>So viele <u>eigene</u> Fahrzeuge bei einer Verbandsfreigabe – dann wird sie grün markiert und rutscht in der Liste nach unten</small></div>
             ${num('sharedEnough', 1, 50, 1, 'Fzg.')}</div>
-        </div></div>
-
-        <div class="rh-cc-sec"><h3>${secIcon('listBar')} Einsatzfenster</h3><div class="rh-cc-rows">
+        `)}
+        ${sec('mission', GROUPS.mission, 'missionBox', `
           <div class="rh-cc-row"><div class="rh-cc-lbl"><b>Freigabe lohnt sich ab</b>
             <small>Hinweis im Einsatz-Check, gemessen an der vollen Vergütung (0 = aus)</small></div>
             ${num('shareThreshold', 0, 200000, 500, 'Münzen')}</div>
+          ${sw('listOnlyNeeded', 'Nur benötigte Fahrzeuge', 'Fahrzeugfilter: „Nur benötigte“ ist voreingestellt')}
           <div class="rh-cc-row"><div class="rh-cc-lbl"><b>Umkreis der Fahrzeugliste</b><small>Fahrzeuge weiter weg ausblenden (0 = alle zeigen)</small></div>
             ${num('listMaxKm', 0, 30, 1, 'km')}</div>
-          ${sw('listOnlyNeeded', 'Nur benötigte Fahrzeuge', 'Voreinstellung für „Nur benötigte“')}
-        </div></div>
-
-        <div class="rh-cc-sec"><h3>${secIcon('hotkeys')} Tastenkürzel</h3><div class="rh-cc-rows">
+        `)}
+        ${sec('keys', 'Tastenkürzel', 'hotkeys', `
           ${sw('hotkeys', 'Tastenkürzel aktiv', 'Kürzel ohne Strg/Alt wirken nicht, während du in ein Textfeld tippst')}
-          ${sw('missionNewFocus', 'Einsatzstichwort fokussieren',
-            'Beim Einsatz anlegen steht der Cursor sofort im Feld „Einsatzstichwort“')}
+          ${sw('missionNewFocus')}
           ${KEY_ACTIONS.map(([a, label, where]) => `
             <div class="rh-cc-row${ccRecording === a ? ' rh-rec' : ''}">
               <div class="rh-cc-lbl"><b>${label}</b><small>${where}</small></div>
@@ -2531,15 +2543,36 @@ VU mit LKW (LKW frontal gegen LKW),6.200,6,,,,2,,,1,2,,,,,1,,,,,,,4
           <div class="rh-cc-row"><div class="rh-cc-lbl"><b>Standardbelegung</b>
             <small>Enter / ⇧+Enter / Alt+Enter / F / ⇧+F / A / D im Einsatz · Strg+Enter / Strg+⇧+Enter beim Anlegen</small></div>
             <button class="rh-btn" data-act="keysDefault">Wiederherstellen</button></div>
-        </div></div>
-
-        <div class="rh-cc-sec"><h3>${secIcon('headerStats')} Tagesleiste</h3><div class="rh-cc-rows">
+        `)}
+        ${sec('stations', GROUPS.stations, 'statusbar', `
+          ${sw('statusShowAll', 'Alle Status in der Statusleiste', 'Auch leere Status 5–8 anzeigen')}
+          ${sw('personnel')}
+          ${sw('personnelMulti')}
+        `)}
+        ${sec('plan', GROUPS.plan, 'planner', `
+          ${sw('realbauDept')}
+          ${sw('buyAssist')}
+          ${sw('plannedInShop')}
+        `)}
+        ${sec('stats', GROUPS.stats, 'headerStats', `
+          ${sw('vehicleUtil', undefined, 'Für die Statistik. Solange ausgeschaltet, wird nichts erfasst.')}
+          ${sw('fleetKm', undefined, 'Für den Fuhrpark. Solange ausgeschaltet, werden keine Kilometer gezählt.')}
           <div class="rh-cc-row"><div class="rh-cc-lbl"><b>Heute: +${daily.earned.toLocaleString('de-DE')} Münzen · ${daily.finished} Einsätze</b>
             <small>Zählt ab Mitternacht neu. Ausgaben werden nicht abgezogen.</small></div>
             <button class="rh-btn" data-act="resetDay">Zurücksetzen</button></div>
-        </div></div>
-
-        <div class="rh-cc-sec"><h3>${secIcon('buildingNotes')} Daten</h3><div class="rh-cc-rows">
+        `)}
+        ${sec('alerts', GROUPS.alerts, 'sounds', `
+          ${sw('sounds', 'Töne', 'Hauptschalter für alle Töne – darunter einzeln wählbar')}
+          ${sw('s5Sound', 'Sprechwunsch-Ton', 'Wenn ein Fahrzeug Status 5 meldet')}
+          ${sw('callSound', 'Anruf-Ton', 'Bei jedem neuen Notruf')}
+          <div class="rh-cc-row"><div class="rh-cc-lbl"><b>Lautstärke</b><small>Gilt für alle Töne</small></div>
+            <input type="range" min="0" max="1" step="0.05" data-set="volume" value="${settings.volume}"></div>
+          <div class="rh-cc-row"><div class="rh-cc-lbl"><b>Probehören</b><small>Browser spielen Töne erst nach einem Klick auf die Seite</small></div>
+            <div class="rh-cc-btns"><button class="rh-btn" data-test="s5">▶ Sprechwunsch</button><button class="rh-btn" data-test="call">▶ Anruf</button></div></div>
+          ${sw('s5Title')}
+          ${sw('callDesktop')}
+        `)}
+        ${sec('data', 'Daten & Updates', 'buildingNotes', `
           <div class="rh-cc-row"><div class="rh-cc-lbl"><b>Version ${VERSION}${updateAvailable() ? ` – <span style="color:#28a745">v${latestVersion} verfügbar</span>` : latestVersion ? ' – aktuell' : ''}</b>
             <small>${updateChecked ? `Zuletzt geprüft um ${new Date(updateChecked).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })} · ` : ''}Tampermonkey installiert Updates auch selbst, meist einmal am Tag</small></div>
             <div class="rh-cc-btns">${updateAvailable() ? '<button class="rh-upd-btn" data-update>Installieren</button>' : ''}
@@ -2550,7 +2583,7 @@ VU mit LKW (LKW frontal gegen LKW),6.200,6,,,,2,,,1,2,,,,,1,,,,,,,4
               <button class="rh-btn" data-act="import">Importieren</button></div></div>
           <div class="rh-cc-row"><div class="rh-cc-lbl"><b>Alles zurücksetzen</b><small>Löscht alle Einstellungen, Notizen und den Tageszähler</small></div>
             <button class="rh-btn rh-danger" data-act="reset">Zurücksetzen</button></div>
-        </div></div>`;
+        `)}`;
     }
     body.scrollTop = scroll;
   }
@@ -2924,6 +2957,8 @@ VU mit LKW (LKW frontal gegen LKW),6.200,6,,,,2,,,1,2,,,,,1,,,,,,,4
     userBuildingID: p.id, userBuildingName: p.name, buildingType: +p.buildingType, level: 1, planned: true, note: p.note || '',
   }));
 
+  const ORG_COLORS = { 1: '#DB1111', 2: '#F36F22', 3: '#2980b9', 4: '#636e72' }; // wie die Wachenliste des Spiels
+
   function renderRealbau(body, h2, p) {
     h2.textContent = 'Realbau';
     p.textContent = 'Soll/Ist pro Wache: Trag ein, welche echten Fahrzeuge an der Wache stehen – das Skript zeigt, was noch fehlt und was es kostet.';
@@ -3020,8 +3055,9 @@ VU mit LKW (LKW frontal gegen LKW),6.200,6,,,,2,,,1,2,,,,,1,,,,,,,4
         const sameType = rbBuildings.filter(x => x.buildingType === b.buildingType);
         return `
         <div class="rh-rb-st${open ? ' rh-open' : ''}${r.isNew ? ' rh-rb-newst' : ''}">
-          <div class="rh-rb-head" data-rb-toggle="${b.userBuildingID}">
+          <div class="rh-rb-head" data-rb-toggle="${b.userBuildingID}" style="--org:${ORG_COLORS[r.type?.organisationID] || '#DB1111'}">
             <b>${esc(b.userBuildingName)}</b>
+            ${mapPin(b.location)}
             ${r.isNew ? `<span class="rh-rb-tag" title="Noch nicht gebaut">vorgemerkt · ${esc(r.type?.buildingName || '')}</span>` : ''}
             <span class="rh-rb-prog">${r.planned ? `${r.done} / ${r.sollSum}` : 'kein Soll'}</span>
             <span class="rh-rb-bar"><i style="width:${pct}%"></i></span>
@@ -3195,7 +3231,7 @@ VU mit LKW (LKW frontal gegen LKW),6.200,6,,,,2,,,1,2,,,,,1,,,,,,,4
       const r = rbStation(b);
       const type = rbTypes.get(+b.buildingType);
       return {
-        id: String(b.userBuildingID), name: b.userBuildingName, isNew: r.isNew, level: b.level, cat: r.cat, rows: r.rows,
+        id: String(b.userBuildingID), loc: b.location, name: b.userBuildingName, isNew: r.isNew, level: b.level, cat: r.cat, rows: r.rows,
         have: r.isNew ? 0 : rbVehicles.filter(v => String(v.userBuildingID) === String(b.userBuildingID)).length,
         maxLevel: type?.maxLevel, base: slotBase(b.buildingType), build: r.buildCost,
       };
@@ -3332,54 +3368,94 @@ VU mit LKW (LKW frontal gegen LKW),6.200,6,,,,2,,,1,2,,,,,1,,,,,,,4
 
   const fpCatName = c => esc(fpCats?.[c]?.readableShortName || fpCats?.[c]?.name || c);
 
-  // Käufe nach Wache gebündelt
-  function fpBuys(cost, isNew) {
+  // ---------- Darstellung ----------
+  const fpOpen = new Set(); // aufgeklappte Einsätze
+  const FP_ICON = {
+    reload: '<path d="M20 11a8 8 0 1 0-.6 4M20 4v7h-7"/>',
+    search: '<circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/>',
+    chevron: '<path d="M6 9l6 6 6-6"/>',
+  };
+  const fpIcon = k => `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${FP_ICON[k]}</svg>`;
+
+  // Käufe nach Wache: eine Zeile je Wache mit Fahrzeugen und Zusatzkosten
+  function fpBuys(cost) {
     return cost.groups.map(g => {
       const by = new Map();
       g.list.forEach(u => by.set(u.type, { name: u.name, n: (by.get(u.type)?.n || 0) + 1 }));
-      return `<div class="rh-fp-buy${isNew ? ' rh-fp-new' : ''}">
-        <span class="rh-fp-items">${[...by.values()].map(x => `<span class="rh-fp-item">${x.n}× ${esc(x.name)}</span>`).join('')}</span>
-        <button type="button" class="rh-fp-st" data-fp-station="${esc(g.st.id)}" title="Wache im Realbau öffnen">${esc(g.st.name)} ›</button>
-        ${g.st.isNew ? '<span class="rh-fp-tag">noch bauen</span>' : ''}
-        ${g.slots ? `<span class="rh-fp-tag" title="Stellplätze werden mit eingerechnet">+ Ausbau ${nf(g.slots)}</span>` : ''}
-        ${g.blocked ? '<span class="rh-fp-tag rh-neg">⚠ kein Stellplatz frei</span>' : ''}
-        <b>${nf(g.cost)}</b></div>`;
+      const notes = [g.st.isNew ? 'Wache noch bauen' : '', g.slots ? `inkl. Ausbau ${nf(g.slots)}` : ''].filter(Boolean).join(' · ');
+      return `<div class="rh-fp-buy">
+        <div class="rh-fp-items">${[...by.values()].map(x => `<span><em>${x.n}×</em>${esc(x.name)}</span>`).join('')}</div>
+        <b class="rh-fp-price">${nf(g.cost)}</b>
+        <div class="rh-fp-where"><button type="button" data-fp-station="${esc(g.st.id)}" title="Wache im Realbau öffnen">${esc(g.st.name)} ›</button>
+          ${mapPin(g.st.loc)}
+          ${notes ? `<small>${notes}</small>` : ''}${g.blocked ? '<small class="rh-neg">kein Stellplatz frei</small>' : ''}</div>
+      </div>`;
     }).join('');
   }
 
-  const FP_STATE = { ok: 'machbar', plan: 'laut Realbau erreichbar', open: 'nicht (ganz) geplant', unknown: 'nicht prüfbar' };
+  const fpUnlockNames = (list, n) => `${list.slice(0, n).map(r => r.name).join(', ')}${list.length > n ? ` und ${list.length - n} weitere` : ''}`;
+
+  // die Empfehlung groß, zwei Alternativen kleiner darunter
+  function fpStepsHtml(steps) {
+    if (!steps.length) return '';
+    const card = (s, first) => `
+      <div class="rh-fp-step${first ? ' rh-first' : ''}${s.groups.length === 1 ? ' rh-single' : ''}">
+        <div class="rh-fp-step-head">
+          <span class="rh-fp-badge">+${s.unlocks.length} ${s.unlocks.length === 1 ? 'Einsatz' : 'Einsätze'}</span>
+          ${first ? '<span class="rh-fp-kicker">Empfehlung</span>' : ''}
+          <span class="rh-fp-total"><b>${nf(s.cost)}</b> Münzen</span>
+        </div>
+        ${fpBuys(s)}
+        <div class="rh-fp-unlocks" title="${esc(s.unlocks.map(r => r.name).join(', '))}">${esc(fpUnlockNames(s.unlocks, first ? 4 : 2))}</div>
+      </div>`;
+    return `
+      <h4 class="rh-fp-h">Nächster Schritt<small>bester Verdienst pro investierter Münze</small></h4>
+      ${card(steps[0], true)}
+      ${steps.length > 1 ? `<div class="rh-fp-alts">${steps.slice(1).map(s => card(s)).join('')}</div>` : ''}`;
+  }
+
+  function fpRowHtml(r) {
+    const open = fpOpen.has(r.key);
+    const short = new Map(r.missing);
+    const sub = r.state === 'ok' ? 'Alles vorhanden'
+      : r.state === 'unknown' ? 'Nicht prüfbar'
+      : `Fehlt: ${r.missing.map(([c, n]) => `${n}× ${fpCatName(c)}`).join(', ')}`;
+    return `
+      <div class="rh-fp-row rh-fp-${r.state}${open ? ' rh-open' : ''}">
+        <button type="button" class="rh-fp-top" data-fp-toggle="${r.key}" aria-expanded="${open}">
+          <i class="rh-fp-dot"></i>
+          <span class="rh-fp-title"><b>${esc(r.name)}${r.event ? '<span class="rh-fp-tag">Event</span>' : ''}</b><small>${sub}</small></span>
+          <span class="rh-fp-money rh-fp-gain"><b>${nf(r.coins)}</b><small>${r.max > r.coins ? `bis ${nf(r.max)}` : 'Verdienst'}</small></span>
+          <span class="rh-fp-money">${r.state === 'plan' || r.state === 'open' ? `<b>${r.cost && !r.stuck ? nf(r.cost) : '–'}</b><small>Kosten</small>` : ''}</span>
+          <span class="rh-fp-chev">${fpIcon('chevron')}</span>
+        </button>
+        ${open ? `<div class="rh-fp-detail">
+          <div class="rh-fp-label">Benötigt</div>
+          <div class="rh-fp-needs">${r.need.map(([c, n]) => `<span class="${short.has(c) ? 'rh-miss' : ''}"
+            title="${short.has(c) ? `Es fehlen noch ${short.get(c)}` : 'Vorhanden'}">${n}× ${fpCatName(c)}</span>`).join('')}</div>
+          ${r.plan.groups.length ? `<div class="rh-fp-label">Laut Realbau kaufen</div>${fpBuys(r.plan)}` : ''}
+          ${r.extra.groups.length ? `<div class="rh-fp-label">Noch nicht geplant – Vorschlag</div>${fpBuys(r.extra)}
+            <button type="button" class="rh-fp-add" data-fp-add="${r.key}">+ Vorschlag ins Soll übernehmen</button>` : ''}
+          ${r.impossible?.length ? `<div class="rh-fp-warn">Keine deiner Wachen kann das aufnehmen: ${r.impossible.map(fpCatName).join(', ')}</div>` : ''}
+          ${r.unknown ? `<div class="rh-fp-warn">Unbekannte Fahrzeugart: ${r.unknown.map(esc).join(', ')}</div>` : ''}
+        </div>` : ''}
+      </div>`;
+  }
 
   function fpListHtml(data) {
     const q = fpQuery.trim().toLowerCase();
     const shown = data.results
       .filter(r => (fpFilter === 'all' || r.state === fpFilter) && (!q || r.name.toLowerCase().includes(q)))
       .sort((a, b) => (fpSort === 'coins' ? b.coins - a.coins : !!a.stuck - !!b.stuck || a.cost - b.cost || b.coins - a.coins) || a.name.localeCompare(b.name, 'de'));
-    if (!shown.length) return `<div class="rh-st-empty">${q ? 'Kein Einsatz mit diesem Namen in dieser Ansicht.'
+    if (!shown.length) return `<div class="rh-fp-empty">${q ? 'Kein Einsatz mit diesem Namen in dieser Ansicht.'
       : fpFilter === 'plan' ? 'Im Realbau ist gerade nichts eingetragen, das allein einen neuen Einsatz freischaltet.' : 'Nichts in dieser Ansicht.'}</div>`;
-    return shown.slice(0, fpLimit).map(r => {
-      const short = new Map(r.missing);
-      return `
-        <div class="rh-fp-row rh-fp-${r.state}">
-          <div class="rh-fp-top">
-            <div class="rh-fp-title"><b>${esc(r.name)}</b>${r.event ? '<span class="rh-fp-tag">Event</span>' : ''}<small>${FP_STATE[r.state]}</small></div>
-            <div class="rh-fp-money"><b>${nf(r.coins)}</b><small${r.max > r.coins ? ' title="Große Varianten zahlen mehr, brauchen aber auch mehr Fahrzeuge"' : ''}>${r.max > r.coins ? `bis ${nf(r.max)}` : 'Verdienst'}</small></div>
-            <div class="rh-fp-money rh-fp-cost"><b>${r.cost && !r.stuck ? nf(r.cost) : '–'}</b><small>Kosten</small></div>
-          </div>
-          <div class="rh-fp-needs">${r.need.map(([c, n]) => `<span class="${short.has(c) ? 'rh-miss' : ''}"
-            title="${short.has(c) ? `Es fehlen noch ${short.get(c)}` : 'Vorhanden'}">${n}× ${fpCatName(c)}${short.has(c) ? ` · fehlt ${short.get(c)}` : ' ✓'}</span>`).join('')}</div>
-          ${r.extra.groups.length && r.plan.groups.length ? '<div class="rh-fp-label">Schon im Realbau geplant:</div>' : ''}
-          ${fpBuys(r.plan)}
-          ${r.extra.groups.length ? `<div class="rh-fp-label">Nicht im Realbau geplant – Vorschlag:</div>${fpBuys(r.extra, true)}
-            <button type="button" class="rh-fp-add" data-fp-add="${r.key}" title="Trägt die vorgeschlagenen Fahrzeuge in das Soll ein">+ Vorschlag ins Soll</button>` : ''}
-          ${r.impossible?.length ? `<div class="rh-fp-label rh-neg">Keine deiner Wachen kann das aufnehmen: ${r.impossible.map(fpCatName).join(', ')}</div>` : ''}
-          ${r.unknown ? `<div class="rh-fp-label">Unbekannte Fahrzeugart: ${r.unknown.map(esc).join(', ')}</div>` : ''}
-        </div>`;
-    }).join('') + (shown.length > fpLimit ? `<button type="button" class="rh-btn rh-fp-more" data-fp-more>Weitere anzeigen (${shown.length - fpLimit})</button>` : '');
+    return shown.slice(0, fpLimit).map(fpRowHtml).join('')
+      + (shown.length > fpLimit ? `<button type="button" class="rh-fp-more" data-fp-more>Weitere anzeigen (${shown.length - fpLimit})</button>` : '');
   }
 
   function renderPlanner(body, h2, p) {
     h2.textContent = 'Freischalt-Planer';
-    p.textContent = 'Welcher Kauf aus deinem Realbau schaltet als Nächstes Einsätze frei – und an welcher Wache?';
+    p.textContent = 'Was schaltet dein Realbau als Nächstes frei – und an welcher Wache?';
     if (!rbLoading && !rbError && Date.now() - rbLoaded > 60000) loadRealbau();
     if (!fpCats && !fpError) loadPlanner();
     if (!rbBuildings || !fpCats) {
@@ -3391,50 +3467,46 @@ VU mit LKW (LKW frontal gegen LKW),6.200,6,,,,2,,,1,2,,,,,1,,,,,,,4
     }
     const data = fpData();
     const count = state => data.results.filter(r => r.state === state).length;
-    const total = data.results.length, ok = count('ok');
-    const chip = (attr, value, current, label) => `<button type="button" class="rh-cc-chip${current === value ? ' rh-act' : ''}" ${attr}="${value}">${label}</button>`;
+    const total = data.results.length;
+    const seg = (attr, value, current, label) => `<button type="button" class="${current === value ? 'rh-act' : ''}" ${attr}="${value}" aria-pressed="${current === value}">${label}</button>`;
+    const tile = (state, label, hint) => `
+      <button type="button" class="rh-fp-tile rh-fp-${state}${fpFilter === state ? ' rh-act' : ''}" data-fp-filter="${state}" aria-pressed="${fpFilter === state}">
+        <b>${count(state)}</b><span>${label}</span><small>${hint}</small></button>`;
     const noPlan = !Object.keys(realbau).length;
     body.innerHTML = `
-      <div class="rh-fp-tools">
-        ${chip('data-fp-tab', 'missions', fpTab, 'Einsätze')}${chip('data-fp-tab', 'variants', fpTab, 'Große Varianten')}
-        ${fpTab === 'missions' ? `<button type="button" class="rh-cc-chip${fpEvents ? ' rh-act' : ''}" data-fp-events aria-pressed="${fpEvents}">Event-Einsätze</button>` : ''}
-        <span class="rh-fp-sp"></span>
-        <button type="button" class="rh-btn" data-fp-reload ${rbLoading ? 'disabled' : ''}>${rbLoading ? 'Lädt …' : 'Aktualisieren'}</button>
+      <div class="rh-fp-bar">
+        <div class="rh-fp-seg">${seg('data-fp-tab', 'missions', fpTab, 'Einsätze')}${seg('data-fp-tab', 'variants', fpTab, 'Große Varianten')}</div>
+        ${fpTab === 'missions' ? `<button type="button" class="rh-fp-switch${fpEvents ? ' rh-on' : ''}" data-fp-events role="switch" aria-checked="${fpEvents}"><i></i>Event-Einsätze</button>` : ''}
+        <button type="button" class="rh-fp-icon" data-fp-reload title="Wachen und Fahrzeuge neu laden" aria-label="Aktualisieren" ${rbLoading ? 'disabled' : ''}>${fpIcon('reload')}</button>
       </div>
-      <div class="rh-fp-progress" title="${ok} von ${total} machbar">
-        <div class="rh-fp-meter"><i class="rh-ok" style="width:${total ? ok / total * 100 : 0}%"></i><i class="rh-plan" style="width:${total ? count('plan') / total * 100 : 0}%"></i></div>
-        <div class="rh-fp-legend"><span class="rh-ok"><b>${ok}</b> machbar</span><span class="rh-plan"><b>${count('plan')}</b> mit deinem Realbau dazu</span>
-          <span><b>${count('open')}</b> fehlen auch dann</span>${count('unknown') ? `<span><b>${count('unknown')}</b> nicht prüfbar</span>` : ''}</div>
+      <div class="rh-fp-tiles">
+        ${tile('ok', 'Machbar', 'schon heute')}
+        ${tile('plan', 'Erreichbar', 'mit deinem Realbau')}
+        ${tile('open', 'Nicht geplant', 'auch nicht im Soll')}
       </div>
-      ${noPlan ? `<div class="rh-fp-hint">Du hast noch kein Soll eingetragen. Trag im <button type="button" data-fp-realbau>Realbau</button> ein, welche Fahrzeuge an deine Wachen sollen – oder übernimm unten die Vorschläge.</div>` : ''}
-      ${data.steps.length ? `<h4 class="rh-fp-h">Nächster bester Schritt <small>nach Verdienst der neuen Einsätze je investierter Münze</small></h4><div class="rh-fp-steps">${data.steps.map((s, i) => `
-        <div class="rh-fp-step${i ? '' : ' rh-first'}">
-          <div class="rh-fp-gain"><b>${s.unlocks.length}</b><small>${s.unlocks.length === 1 ? 'Einsatz' : 'Einsätze'} frei</small></div>
-          <div class="rh-fp-what">${fpBuys(s)}<small title="${esc(s.unlocks.map(r => r.name).join(', '))}">${esc(s.unlocks.slice(0, 3).map(r => r.name).join(', '))}${s.unlocks.length > 3 ? ` und ${s.unlocks.length - 3} weitere` : ''}</small></div>
-        </div>`).join('')}</div>` : ''}
-      <div class="rh-fp-tools rh-fp-filter">
-        ${chip('data-fp-filter', 'plan', fpFilter, `Erreichbar (${count('plan')})`)}
-        ${chip('data-fp-filter', 'open', fpFilter, `Nicht geplant (${count('open')})`)}
-        ${chip('data-fp-filter', 'ok', fpFilter, `Machbar (${ok})`)}
-        ${chip('data-fp-filter', 'all', fpFilter, `Alle (${total})`)}
-      </div>
-      <div class="rh-fp-tools">
-        <input class="rh-fp-search" type="search" placeholder="Einsatz suchen …" value="${esc(fpQuery)}">
-        ${chip('data-fp-sort', 'cheap', fpSort, 'Günstigste')}${chip('data-fp-sort', 'coins', fpSort, 'Höchster Verdienst')}
+      <div class="rh-fp-meter" title="${count('ok')} von ${total} machbar">${['ok', 'plan', 'open'].map(k =>
+        `<i class="rh-fp-${k}" style="width:${total ? count(k) / total * 100 : 0}%"></i>`).join('')}</div>
+      ${noPlan ? `<div class="rh-fp-hint">Du hast noch kein Soll eingetragen. Trag im <button type="button" data-fp-realbau>Realbau</button> ein, welche Fahrzeuge an deine Wachen sollen.</div>` : ''}
+      ${fpStepsHtml(data.steps)}
+      <div class="rh-fp-bar rh-fp-listbar">
+        <label class="rh-fp-searchbox">${fpIcon('search')}<input class="rh-fp-search" type="search" placeholder="Einsatz suchen …" value="${esc(fpQuery)}"></label>
+        <div class="rh-fp-seg">${seg('data-fp-sort', 'cheap', fpSort, 'Günstigste')}${seg('data-fp-sort', 'coins', fpSort, 'Verdienst')}</div>
+        <div class="rh-fp-seg">${seg('data-fp-filter', 'all', fpFilter, `Alle ${total}`)}</div>
       </div>
       <div class="rh-fp-list">${fpListHtml(data)}</div>
       <p class="rh-fp-note">„Machbar“ heißt: Dein Fuhrpark deckt die benötigten Fahrzeuge ab. RTW und NEF für Patienten sowie Personal werden nicht geprüft.
-        Ausbaukosten sind geschätzt.${fpTab === 'variants' ? ' Varianten: BRV Verdienst-Helfer, Stand 22.01.2026.' : ''}</p>`;
+        Ausbaukosten sind geschätzt.${count('unknown') ? ` ${count('unknown')} Einsätze sind nicht prüfbar (unbekannte Fahrzeugart).` : ''}${fpTab === 'variants' ? ' Varianten: BRV Verdienst-Helfer, Stand 22.01.2026.' : ''}</p>`;
   }
 
   function onPlannerClick(e) {
     const el = e.target.closest('button');
     if (!el || el.disabled) return;
     const d = el.dataset;
-    if (d.fpTab) { fpTab = d.fpTab; fpLimit = 40; return renderCenter(); }
+    if (d.fpToggle) { fpOpen.has(d.fpToggle) ? fpOpen.delete(d.fpToggle) : fpOpen.add(d.fpToggle); return renderCenter(); }
+    if (d.fpTab) { fpTab = d.fpTab; fpLimit = 40; fpOpen.clear(); return renderCenter(); }
     if (d.fpFilter) { fpFilter = d.fpFilter; fpLimit = 40; return renderCenter(); }
     if (d.fpSort) { fpSort = d.fpSort; return renderCenter(); }
-    if ('fpEvents' in d) { fpEvents = !fpEvents; return renderCenter(); }
+    if ('fpEvents' in d) { fpEvents = !fpEvents; fpOpen.clear(); return renderCenter(); }
     if ('fpMore' in d) { fpLimit += 40; return renderCenter(); }
     if ('fpRealbau' in d) { ccPage = 'realbau'; return renderCenter(); }
     if (d.fpStation) return window.__rhOpenRealbau(d.fpStation);
@@ -3458,61 +3530,103 @@ VU mit LKW (LKW frontal gegen LKW),6.200,6,,,,2,,,1,2,,,,,1,,,,,,,4
 
   const fpCss = document.createElement('style');
   fpCss.textContent = `
-    #rh-cc .rh-fp-tools { display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin-bottom:12px; }
-    #rh-cc .rh-fp-tools button { cursor:pointer; }
-    #rh-cc .rh-fp-sp { flex:1; }
-    #rh-cc .rh-fp-progress { background:#282c35; border-radius:12.5px; padding:12px 14px; margin-bottom:14px; }
-    #rh-cc .rh-fp-meter { display:flex; height:10px; border-radius:100px; overflow:hidden; background:#3c414b; }
-    #rh-cc .rh-fp-meter i.rh-ok { background:#28a745; }
-    #rh-cc .rh-fp-meter i.rh-plan { background:#FFB300; }
-    #rh-cc .rh-fp-legend { display:flex; flex-wrap:wrap; gap:4px 18px; margin-top:8px; font-size:12px; color:#b1b1b1; }
-    #rh-cc .rh-fp-legend b { color:#fff; font-variant-numeric:tabular-nums; }
-    #rh-cc .rh-fp-legend span::before { content:''; display:inline-block; width:8px; height:8px; border-radius:50%; background:#3c414b; margin-right:6px; }
-    #rh-cc .rh-fp-legend span.rh-ok::before { background:#28a745; }
-    #rh-cc .rh-fp-legend span.rh-plan::before { background:#FFB300; }
-    #rh-cc .rh-fp-hint { background:#282c35; box-shadow:inset 3px 0 0 #FFB300; border-radius:10px; padding:10px 14px; margin-bottom:14px; }
-    #rh-cc .rh-fp-hint button { background:none; border:0; padding:0; color:#28a745; font:inherit; font-weight:700; cursor:pointer; text-decoration:underline; }
-    #rh-cc .rh-fp-h { margin:0 0 8px; font-size:13px; }
-    #rh-cc .rh-fp-h small { font-weight:400; font-size:11.5px; color:#b1b1b1; margin-left:6px; }
-    #rh-cc .rh-fp-steps { display:flex; flex-direction:column; gap:8px; margin-bottom:18px; }
-    #rh-cc .rh-fp-step { display:flex; gap:14px; align-items:center; background:#282c35; border:2px solid transparent; border-radius:12.5px; padding:10px 14px; }
-    #rh-cc .rh-fp-step.rh-first { border-color:#28a745; background:linear-gradient(100deg, rgba(40,167,69,.18), #282c35 55%); }
-    #rh-cc .rh-fp-gain { flex:none; width:74px; text-align:center; }
-    #rh-cc .rh-fp-gain b { display:block; font-size:26px; line-height:1.1; color:#3ddc63; font-variant-numeric:tabular-nums; }
-    #rh-cc .rh-fp-gain small { font-size:11px; color:#b1b1b1; }
-    #rh-cc .rh-fp-what { flex:1; min-width:0; }
-    #rh-cc .rh-fp-what > small { display:block; margin-top:4px; color:#b1b1b1; font-size:11.5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-    #rh-cc .rh-fp-search { flex:1 1 180px; min-width:0; box-sizing:border-box; background:#282c35; color:#fff; border:2px solid transparent; border-radius:100px;
-      padding:5px 16px; outline:none; font:13px "Segoe UI", sans-serif; }
-    #rh-cc .rh-fp-search:focus { border-color:#28a745; }
-    #rh-cc .rh-fp-row { background:#282c35; border-radius:10px; border-left:4px solid #6c757d; padding:10px 14px; margin-bottom:8px; }
-    #rh-cc .rh-fp-row.rh-fp-ok { border-left-color:#28a745; }
-    #rh-cc .rh-fp-row.rh-fp-plan { border-left-color:#FFB300; }
-    #rh-cc .rh-fp-row.rh-fp-open { border-left-color:#DB1111; }
-    #rh-cc .rh-fp-top { display:flex; gap:14px; align-items:flex-start; }
-    #rh-cc .rh-fp-title { flex:1; min-width:0; }
-    #rh-cc .rh-fp-title b { font-size:13.5px; margin-right:6px; }
-    #rh-cc .rh-fp-title small, #rh-cc .rh-fp-money small { display:block; color:#b1b1b1; font-size:11px; }
-    #rh-cc .rh-fp-money { flex:none; min-width:76px; text-align:right; font-variant-numeric:tabular-nums; }
-    #rh-cc .rh-fp-money b { color:#ffd43b; }
-    #rh-cc .rh-fp-cost b { color:#fff; }
-    #rh-cc .rh-fp-needs { display:flex; flex-wrap:wrap; gap:4px; margin:8px 0 2px; }
-    #rh-cc .rh-fp-needs span { font-size:11.5px; padding:1px 9px; border-radius:100px; background:#3c414b; color:#ced4da; }
-    #rh-cc .rh-fp-needs span.rh-miss { background:rgba(219,17,17,.28); color:#fff; }
-    #rh-cc .rh-fp-label { margin-top:8px; font-size:11.5px; color:#b1b1b1; }
-    #rh-cc .rh-fp-buy { position:relative; display:flex; flex-wrap:wrap; align-items:center; gap:6px 10px; margin-top:6px; padding-right:76px; font-size:12.5px; }
-    #rh-cc .rh-fp-buy > b { position:absolute; right:0; top:2px; font-variant-numeric:tabular-nums; }
-    #rh-cc .rh-fp-items { display:flex; flex-wrap:wrap; gap:4px; }
-    #rh-cc .rh-fp-item { display:inline-flex; align-items:center; gap:6px; font-weight:700; }
-    #rh-cc .rh-fp-item + .rh-fp-item::before { content:'+'; color:#6c757d; }
-    #rh-cc .rh-fp-add { margin-top:8px; border:2px solid #28a745; background:transparent; color:#3ddc63; border-radius:100px; padding:3px 12px; font:700 11.5px Arial, sans-serif; cursor:pointer; }
-    #rh-cc .rh-fp-add:hover { background:#28a745; color:#fff; }
-    #rh-cc .rh-fp-st { border:0; background:#3c414b; color:#fff; border-radius:100px; padding:2px 10px; font:700 11.5px Arial, sans-serif; cursor:pointer;
-      max-width:100%; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-    #rh-cc .rh-fp-st:hover { background:#DB1111; }
-    #rh-cc .rh-fp-tag { font-size:11px; color:#b1b1b1; border:1px solid rgba(255,255,255,.18); border-radius:100px; padding:0 8px; }
-    #rh-cc .rh-fp-more { display:block; margin:4px auto 0; cursor:pointer; }
-    #rh-cc .rh-fp-note { color:#b1b1b1; font-size:11px; margin-top:12px; }
+    #rh-cc .rh-cc-body button[class^="rh-fp"], #rh-cc .rh-fp-seg button, #rh-cc .rh-fp-where button { font-family:"Segoe UI", sans-serif; cursor:pointer; }
+    #rh-cc .rh-fp-bar { display:flex; flex-wrap:wrap; align-items:center; gap:10px; margin-bottom:14px; }
+    #rh-cc .rh-fp-seg { display:flex; gap:2px; padding:3px; background:#21242b; border-radius:100px; }
+    #rh-cc .rh-fp-seg button { border:0; background:transparent; color:#adb5bd; border-radius:100px; padding:5px 14px; font-size:12px; font-weight:700; }
+    #rh-cc .rh-fp-seg button:hover { color:#fff; }
+    #rh-cc .rh-fp-seg button.rh-act { background:#3c414b; color:#fff; }
+    #rh-cc .rh-fp-switch { display:flex; align-items:center; gap:8px; border:0; background:transparent; color:#adb5bd; padding:0 4px; font-size:12px; }
+    #rh-cc .rh-fp-switch i { width:28px; height:16px; border-radius:100px; background:#3c414b; position:relative; transition:background .15s; }
+    #rh-cc .rh-fp-switch i::after { content:''; position:absolute; top:2px; left:2px; width:12px; height:12px; border-radius:50%; background:#fff; transition:transform .15s; }
+    #rh-cc .rh-fp-switch.rh-on { color:#fff; }
+    #rh-cc .rh-fp-switch.rh-on i { background:#28a745; }
+    #rh-cc .rh-fp-switch.rh-on i::after { transform:translateX(12px); }
+    #rh-cc .rh-fp-icon { margin-left:auto; width:30px; height:30px; display:grid; place-items:center; border:0; border-radius:50%; background:#21242b; color:#adb5bd; padding:0; }
+    #rh-cc .rh-fp-icon:hover { color:#fff; }
+    #rh-cc .rh-fp-icon:disabled { opacity:.5; cursor:wait; }
+
+    #rh-cc .rh-fp-ok { --fp:#3ddc63; }
+    #rh-cc .rh-fp-plan { --fp:#FFB300; }
+    #rh-cc .rh-fp-open { --fp:#ff5c5c; }
+    #rh-cc .rh-fp-unknown { --fp:#868e96; }
+    #rh-cc .rh-fp-tiles { display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:10px; }
+    #rh-cc .rh-fp-tile { display:grid; grid-template-columns:auto minmax(0,1fr); align-items:center; column-gap:12px; text-align:left; background:#21242b; color:#fff;
+      border:1px solid transparent; border-radius:14px; padding:12px 14px; transition:border-color .15s, background .15s; }
+    #rh-cc .rh-fp-tile:hover { background:#262a32; }
+    #rh-cc .rh-fp-tile.rh-act { border-color:var(--fp); background:#262a32; }
+    #rh-cc .rh-fp-tile b { grid-row:span 2; font-size:28px; line-height:1; color:var(--fp); font-variant-numeric:tabular-nums; }
+    #rh-cc .rh-fp-tile span { font-size:13px; font-weight:700; }
+    #rh-cc .rh-fp-tile small { font-size:11px; color:#8d96a0; }
+    #rh-cc .rh-fp-meter { display:flex; gap:2px; height:4px; margin:10px 2px 18px; border-radius:100px; overflow:hidden; }
+    #rh-cc .rh-fp-meter i { background:var(--fp); }
+    #rh-cc .rh-fp-hint { background:#21242b; border-radius:12px; padding:10px 14px; margin-bottom:18px; color:#ced4da; }
+    #rh-cc .rh-fp-hint button { background:none; border:0; padding:0; color:#3ddc63; font:inherit; font-weight:700; text-decoration:underline; }
+
+    #rh-cc .rh-fp-h { margin:0 0 8px; font-size:14px; }
+    #rh-cc .rh-fp-h small { margin-left:8px; font-size:11.5px; font-weight:400; color:#8d96a0; }
+    #rh-cc .rh-fp-step { display:flex; flex-direction:column; gap:10px; background:#21242b; border-radius:14px; padding:12px 14px; min-width:0; }
+    #rh-cc .rh-fp-step.rh-first { background:linear-gradient(135deg, rgba(40,167,69,.22), #21242b 60%); box-shadow:inset 0 0 0 1px rgba(61,220,99,.45); padding:14px 16px; }
+    #rh-cc .rh-fp-step-head { display:flex; align-items:center; gap:10px; }
+    #rh-cc .rh-fp-badge { background:rgba(61,220,99,.16); color:#3ddc63; border-radius:100px; padding:2px 10px; font-size:12px; font-weight:700; white-space:nowrap; }
+    #rh-cc .rh-fp-first .rh-fp-badge, #rh-cc .rh-first .rh-fp-badge { background:#28a745; color:#fff; font-size:13px; }
+    #rh-cc .rh-fp-kicker { font-size:11px; font-weight:700; letter-spacing:.08em; text-transform:uppercase; color:#8d96a0; }
+    #rh-cc .rh-fp-total { margin-left:auto; font-size:11.5px; color:#8d96a0; white-space:nowrap; }
+    #rh-cc .rh-fp-total b { font-size:16px; color:#fff; font-variant-numeric:tabular-nums; margin-right:2px; }
+    #rh-cc .rh-first .rh-fp-total b { font-size:21px; }
+    #rh-cc .rh-fp-unlocks { margin-top:auto; font-size:11.5px; color:#8d96a0; line-height:1.45; }
+    #rh-cc .rh-fp-alts { display:grid; grid-template-columns:repeat(auto-fit, minmax(250px, 1fr)); gap:10px; margin-top:10px; }
+    #rh-cc .rh-fp-step.rh-single .rh-fp-price { display:none; }
+
+    #rh-cc .rh-fp-buy { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:4px 12px; }
+    #rh-cc .rh-fp-items { display:flex; flex-wrap:wrap; gap:4px 14px; font-size:13px; font-weight:700; }
+    #rh-cc .rh-fp-items em { font-style:normal; color:#8d96a0; margin-right:5px; }
+    #rh-cc .rh-fp-price { font-variant-numeric:tabular-nums; text-align:right; }
+    #rh-cc .rh-fp-where { grid-column:1 / -1; display:flex; flex-wrap:wrap; align-items:center; gap:4px 10px; }
+    #rh-cc .rh-fp-where button { border:0; background:transparent; color:#74b9ff; padding:0; font-size:12px; text-align:left; }
+    #rh-cc .rh-fp-where button:hover { text-decoration:underline; }
+    #rh-cc .rh-fp-where small { font-size:11px; color:#8d96a0; }
+
+    #rh-cc .rh-fp-listbar { margin:22px 0 10px; }
+    #rh-cc .rh-fp-searchbox { flex:1 1 180px; display:flex; align-items:center; gap:8px; background:#21242b; color:#8d96a0; border:1px solid transparent; border-radius:100px; padding:0 14px; height:32px; }
+    #rh-cc .rh-fp-searchbox:focus-within { border-color:#28a745; }
+    #rh-cc .rh-fp-search { flex:1; min-width:0; background:transparent; border:0; outline:none; color:#fff; font:13px "Segoe UI", sans-serif; }
+    #rh-cc .rh-fp-list { background:#21242b; border-radius:14px; overflow:hidden; }
+    #rh-cc .rh-fp-row + .rh-fp-row { border-top:1px solid rgba(255,255,255,.06); }
+    #rh-cc .rh-fp-row.rh-open { background:#262a32; }
+    #rh-cc .rh-fp-top { display:grid; grid-template-columns:8px minmax(0,1fr) 78px 78px 15px; align-items:center; gap:14px; width:100%;
+      border:0; background:transparent; color:#fff; text-align:left; padding:10px 14px; }
+    #rh-cc .rh-fp-top:hover { background:rgba(255,255,255,.035); }
+    #rh-cc .rh-fp-top:focus-visible { outline:2px solid #28a745; outline-offset:-2px; }
+    #rh-cc .rh-fp-dot { width:8px; height:8px; border-radius:50%; background:var(--fp); }
+    #rh-cc .rh-fp-title { min-width:0; }
+    #rh-cc .rh-fp-title b, #rh-cc .rh-fp-title small { display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+    #rh-cc .rh-fp-title b { font-size:13px; }
+    #rh-cc .rh-fp-title small, #rh-cc .rh-fp-money small { font-size:11px; font-weight:400; color:#8d96a0; }
+    #rh-cc .rh-fp-money { text-align:right; font-variant-numeric:tabular-nums; }
+    #rh-cc .rh-fp-money b, #rh-cc .rh-fp-money small { display:block; white-space:nowrap; }
+    #rh-cc .rh-fp-gain b { color:#ffd43b; }
+    #rh-cc .rh-fp-chev { display:flex; color:#8d96a0; transition:transform .15s; }
+    #rh-cc .rh-open .rh-fp-chev { transform:rotate(180deg); }
+    #rh-cc .rh-fp-detail { padding:0 14px 14px 36px; }
+    #rh-cc .rh-fp-label { margin:10px 0 6px; font-size:10.5px; font-weight:700; letter-spacing:.08em; text-transform:uppercase; color:#8d96a0; }
+    #rh-cc .rh-fp-detail .rh-fp-buy { background:#282c35; border-radius:10px; padding:8px 12px; margin-top:4px; }
+    #rh-cc .rh-fp-needs { display:flex; flex-wrap:wrap; gap:4px; }
+    #rh-cc .rh-fp-needs span { font-size:11.5px; padding:1px 9px; border-radius:100px; background:#3c414b; color:#adb5bd; }
+    #rh-cc .rh-fp-needs span.rh-miss { background:rgba(255,92,92,.2); color:#ff9b9b; font-weight:700; }
+    #rh-cc .rh-fp-add { margin-top:10px; border:0; background:#28a745; color:#fff; border-radius:100px; padding:5px 14px; font-size:12px; font-weight:700; }
+    #rh-cc .rh-fp-add:hover { background:#31bd50; }
+    #rh-cc .rh-fp-warn { margin-top:10px; font-size:12px; color:#ff9b9b; }
+    #rh-cc .rh-fp-tag { margin-left:8px; font-size:10px; font-weight:400; color:#8d96a0; border:1px solid rgba(255,255,255,.18); border-radius:100px; padding:0 7px; }
+    #rh-cc .rh-fp-empty { padding:22px 14px; text-align:center; color:#8d96a0; }
+    #rh-cc .rh-fp-more { display:block; width:100%; border:0; border-top:1px solid rgba(255,255,255,.06); background:transparent; color:#adb5bd; padding:10px; font-size:12px; font-weight:700; }
+    #rh-cc .rh-fp-more:hover { color:#fff; background:rgba(255,255,255,.035); }
+    #rh-cc .rh-fp-note { color:#6c757d; font-size:11px; margin-top:12px; }
+    @container (max-width: 560px) {
+      #rh-cc .rh-fp-tiles { grid-template-columns:1fr; }
+      #rh-cc .rh-fp-top { grid-template-columns:8px minmax(0,1fr) 70px 15px; }
+      #rh-cc .rh-fp-top .rh-fp-gain { display:none; }
+    }
   `;
   document.head.appendChild(fpCss);
 
@@ -3522,12 +3636,24 @@ VU mit LKW (LKW frontal gegen LKW),6.200,6,,,,2,,,1,2,,,,,1,,,,,,,4
     renderCenter();
   }
 
+  function gotoSettings(id) {
+    ccPage = 'settings';
+    renderCenter();
+    const body = document.querySelector('#rh-cc .rh-cc-body');
+    const target = body?.querySelector(`[data-sec="${id}"]`);
+    if (target) body.scrollTop += target.getBoundingClientRect().top - body.getBoundingClientRect().top - 8;
+  }
+
   async function onCenterClick(e) {
+    const pin = e.target.closest('[data-map]');
+    if (pin) return showOnMap(pin.dataset.map);
     if (ccPage === 'fleet' && onFleetClick(e)) return;
     if (ccPage === 'planner') return onPlannerClick(e);
     const vf = e.target.closest('[data-vf]');
     if (vf) { vcFilter = vf.dataset.vf; return renderCenter(); }
     if (e.target.closest('[data-vreload]')) { vcData = null; vcError = ''; return renderCenter(); }
+    const jump = e.target.closest('[data-goto-set]');
+    if (jump) return gotoSettings(jump.dataset.gotoSet);
     const numBtn = e.target.closest('[data-num]');
     if (numBtn) {
       const input = numBtn.parentElement.querySelector('input[type="number"]');
@@ -3600,11 +3726,12 @@ VU mit LKW (LKW frontal gegen LKW),6.200,6,,,,2,,,1,2,,,,,1,,,,,,,4
       return;
     }
 
-    const toggle = e.target.closest('.rh-cc-card[data-k], .rh-cc-row.rh-toggle[data-k]');
+    const toggle = e.target.closest('.rh-cc-card[data-mod], .rh-cc-row.rh-toggle[data-k]');
     if (!toggle) return;
-    const k = toggle.dataset.k;
-    settings[k] = !settings[k];
-    if (k === 'callDesktop' && settings.callDesktop && 'Notification' in window && Notification.permission !== 'granted') {
+    const keys = (toggle.dataset.mod || toggle.dataset.k).split(' ');
+    const value = !keys.every(k => settings[k]); // alles an → alles aus, sonst alles an
+    keys.forEach(k => { settings[k] = value; });
+    if (keys.includes('callDesktop') && settings.callDesktop && 'Notification' in window && Notification.permission !== 'granted') {
       if (await Notification.requestPermission() !== 'granted') settings.callDesktop = false;
     }
     afterChange();
@@ -4077,7 +4204,12 @@ VU mit LKW (LKW frontal gegen LKW),6.200,6,,,,2,,,1,2,,,,,1,,,,,,,4
       new MutationObserver(schedule).observe(el, { subtree: true, childList: true, attributes: true, attributeFilter: ['class'] }));
     // Fahrzeuge auf Anfahrt / vor Ort -> Serverdaten neu holen
     const alarmed = document.querySelector('.alarmed-vehicles');
-    if (alarmed) new MutationObserver(refreshOwnVehicles).observe(alarmed, { subtree: true, childList: true });
+    // Unsere eigenen Elemente dort (Weiteralarmierung, ETA-Zeilen) zählen nicht: sonst löst jedes Neuzeichnen das nächste aus
+    const OWN = '#rh-mbox, .rh-fu, .rh-eta-line';
+    const isOwn = n => n.nodeType === 1 && n.matches(OWN);
+    const fromGame = r => !r.target.closest?.(OWN) && [...r.addedNodes, ...r.removedNodes].some(n => !isOwn(n));
+    if (alarmed) new MutationObserver(records => { if (records.some(fromGame)) refreshOwnVehicles(); })
+      .observe(alarmed, { subtree: true, childList: true });
     // Hinweis des Spiels zu fehlenden Fahrzeugen
     const gameHint = document.querySelector('.missing-vehicles');
     if (gameHint) new MutationObserver(schedule).observe(gameHint, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['style'] });
@@ -4183,6 +4315,7 @@ VU mit LKW (LKW frontal gegen LKW),6.200,6,,,,2,,,1,2,,,,,1,,,,,,,4
       const after = col?.querySelector('.card.onscene') || col?.querySelector('.card.enroute');
       if (after) after.after(fuCard); else col?.appendChild(fuCard);
     }
+    let fuHtml = '';
     function renderFollowup() {
       if (!settings.followup || !fuCard.isConnected) { fuCard.style.display = 'none'; return; }
       fuCard.style.display = '';
@@ -4193,7 +4326,7 @@ VU mit LKW (LKW frontal gegen LKW),6.200,6,,,,2,,,1,2,,,,,1,,,,,,,4
         .filter(v => FU_BUSY.has(v.fms) && v.userMissionID && String(v.userMissionID) !== missionId && !queuedAnywhere.has(String(v.userVehicleID)))
         .sort((a, b) => (a.userMissionID - b.userMissionID) || callCmp(a.userVehicleName, b.userVehicleName));
       [...fuSel].forEach(id => { if (!cands.some(v => String(v.userVehicleID) === id)) fuSel.delete(id); });
-      fuCard.innerHTML = `
+      const html = `
         <div class="card-headline card-headline-danger"><span>Weiteralarmierung</span>${mine.length ? `<span class="rh-fu-cnt">${mine.length}</span>` : ''}</div>
         <div class="card-body">
           ${mine.length ? mine.map(([vid, e]) => {
@@ -4215,6 +4348,12 @@ VU mit LKW (LKW frontal gegen LKW),6.200,6,,,,2,,,1,2,,,,,1,,,,,,,4
             </div>` : `
             <div class="rh-fu-acts"><button type="button" class="button button-round button-success button-xs" data-fu="open">+ Fahrzeug vormerken</button></div>`}
         </div>`;
+      if (html === fuHtml) return; // nichts Neues: Karte stehen lassen, damit Scrollen und Klicken nicht gestört werden
+      fuHtml = html;
+      const listTop = fuCard.querySelector('.rh-fu-list')?.scrollTop || 0;
+      fuCard.innerHTML = html;
+      const list = fuCard.querySelector('.rh-fu-list');
+      if (list) list.scrollTop = listTop;
     }
     fuCard.addEventListener('click', e => {
       const del = e.target.closest('[data-fu-del]');
@@ -4248,7 +4387,10 @@ VU mit LKW (LKW frontal gegen LKW),6.200,6,,,,2,,,1,2,,,,,1,,,,,,,4
       }
     });
     window.addEventListener('storage', e => { if (e.key === FU_KEY) renderFollowup(); });
-    setInterval(() => { if (!fuPick) renderFollowup(); }, 5000); // Status der vorgemerkten Fahrzeuge aktuell halten
+    // Solange ausgewählt wird oder etwas vorgemerkt ist: Status der Fahrzeuge aktuell halten
+    setInterval(() => {
+      if (settings.followup && (fuPick || Object.values(readJSON(FU_KEY, {})).some(e => String(e.to) === missionId))) refreshOwnVehicles();
+    }, 5000);
 
     // ---------- ETA bei den Fahrzeugen auf Anfahrt: eine schmale Zeile unter dem Funkrufnamen ----------
     {
@@ -4499,7 +4641,7 @@ VU mit LKW (LKW frontal gegen LKW),6.200,6,,,,2,,,1,2,,,,,1,,,,,,,4
     // damit die Leitstelle Tasten weiterreichen kann, solange der Fokus noch dort liegt
     window.__rhHotkey = handleCombo;
 
-    // Änderungen aus dem Menü der Leitstelle sofort übernehmen
+    // Änderungen aus dem Kontrollzentrum der Leitstelle sofort übernehmen
     window.addEventListener('storage', e => {
       if (e.key !== SETTINGS_KEY) return;
       Object.assign(settings, JSON.parse(e.newValue || '{}'));

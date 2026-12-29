@@ -8,15 +8,15 @@ Ein Tampermonkey-Skript für [rettungssimulator.online](https://rettungssimulato
 2. Öffne den Installations-Link: **[resi-helfer.user.js](https://raw.githubusercontent.com/ShadowZyroX7/Resi-Helfer/main/resi-helfer.user.js)**
 3. Klicke in Tampermonkey auf **„Installieren“** und lade den Rettungssimulator neu.
 
-Updates kommen automatisch über Tampermonkey. Gibt es eine neue Version, zeigt das Skript außerdem einen **Update-Hinweis** am Menü-Symbol. Ein Klick auf „Installieren“ holt sie sofort.
+Updates kommen automatisch über Tampermonkey. Gibt es eine neue Version, zeigt das Skript außerdem einen **Update-Hinweis** oben im Kontrollzentrum und am Symbol. Ein Klick auf „Installieren“ holt sie sofort.
 
 ## Funktionen
 
-Alle Funktionen lassen sich einzeln an- und ausschalten. Dafür gibt es links neben deinem Namen ein Symbol, das das **Kontrollzentrum** öffnet.
+Alle Funktionen lassen sich an- und ausschalten: auf der Seite **Module** (Zusammengehöriges auf einer Karte) oder einzeln in den **Einstellungen**, die gleich gruppiert sind. Dafür gibt es links neben deinem Namen ein Symbol, das das **Kontrollzentrum** öffnet. Es sitzt wie ein Fenster des Spiels neben der Karte (oder per Knopf über die ganze Breite) und merkt sich die zuletzt geöffnete Seite. Wachen aus Realbau und Planer lassen sich direkt auf der Karte zeigen.
 
 **Leitstelle**
 - **Fahrzeug-Statusleiste:** Zähler S1–S8 über den Wachen. Ein Klick filtert die Wachenliste nach diesem Status.
-- **Einsatz-Tempo:** Über der Einsatzliste stellst du mit einem Klick um, wie oft neue Einsätze kommen (Pause, 30 s, 1 min …). Die Stufen liest das Skript aus dem Spiel.
+- **Einsatz-Tempo:** Über der Einsatzliste stellst du mit einem Klick um, wie oft neue Einsätze kommen (Pause, 30 s, 1 min …). Die Stufen liest das Skript aus dem Spiel. Unter „Freigaben“ ist die Leiste ausgegraut.
 - **Einsatz-Countdown:** Restzeit neben laufenden Einsätzen.
 - **Einsatzinfos:** Mögliche Vergütung direkt in der Einsatzliste.
 - **Einsatzliste sortieren:** Wie im Spiel, nach Alarmierung, Restzeit, Vergütung oder Entfernung zur nächsten eigenen Wache. Der Pfeil dreht die Richtung um. Einsätze und Freigaben merken sich ihre Sortierung getrennt.
@@ -54,7 +54,7 @@ Alle Funktionen lassen sich einzeln an- und ausschalten. Dafür gibt es links ne
 - **Vorgemerkte Wachen beim Kauf:** Im Gebäude-Shop und im Fenster „Neue Wache“ stehen deine vorgemerkten Wachen – Name und Adresse kopieren, oder per Knopf direkt ins Namensfeld bzw. in die Ortssuche eintragen.
 
 **Alarme**
-- **Töne** (ein Modul, einzeln unter Einstellungen › Töne): Sprechwunsch (S5) und neuer Anruf, mit Lautstärke und Probehören. Dazu blinkender Tab-Titel und Desktop-Benachrichtigung.
+- **Töne** (ein Modul, einzeln unter Einstellungen › Töne & Hinweise): Sprechwunsch (S5) und neuer Anruf, mit Lautstärke und Probehören. Dazu blinkender Tab-Titel und Desktop-Benachrichtigung.
 
 **Einsatzfenster**
 - **Freigabe-Hinweis:** Das Skript merkt sich bei eigenen Einsätzen Lagemeldung und Fahrzeuge vor Ort und lernt aus dem Münzverlauf, was die Variante gebracht hat. Ab welchem Betrag sich eine Freigabe lohnt, stellst du selbst ein.
