@@ -1184,7 +1184,7 @@
   // =====================================================================
   // Symbol in der Kopfleiste öffnet das Kontrollzentrum
   // =====================================================================
-  const VERSION = '0.24.1';
+  const VERSION = '0.24.2';
   // Name und Erklärung je Einstellung – gleich auf der Modul-Seite und in den Einstellungen
   const FEATURES = {
     speedBar:        ['Einsatz-Tempo',            'Pause, 30 s, 1 min … direkt über der Einsatzliste umstellen'],
@@ -4463,7 +4463,31 @@ VU mit LKW (LKW frontal gegen LKW),6.200,6,,,,2,,,1,2,,,,,1,,,,,,,4
     let fuPick = false;
     const FU_BUSY = new Set([3, 4, 7, 8]);
     const FMS_COL = { 1: '#2196F3', 2: '#28a745', 3: '#FFB300', 4: '#DB1111', 6: '#5a5a5a', 7: '#DB115C', 8: '#7A11DB' };
-    const fuMissionName = id => { try { return window.top.ControlCenter?.missions?.[id]?.missionName || `Einsatz ${id}`; } catch (e) { return `Einsatz ${id}`; } };
+    // Fahrzeugtyp wie in der Wachenliste der Leitstelle ("LF 20"), sonst die Kategorie
+    function fuType(v) {
+      if (!v) return '';
+      let t = '';
+      try {
+        t = window.top.document.querySelector(`#departments .vehicle[uservehicleid="${v.userVehicleID}"] .vehicle-name span:nth-of-type(2)`)
+          ?.textContent.trim().replace(/^\(|\)$/g, '') || '';
+      } catch (e) { /* Einsatz in eigenem Tab */ }
+      return t || categories?.[catsOfType(v.vehicleID)[0]]?.readableShortName || '';
+    }
+    // Entfernung zu diesem Einsatz: vom Fahrzeug auf der Karte, sonst von seinem jetzigen Einsatzort
+    function fuKm(v) {
+      try {
+        const missions = window.top.ControlCenter?.missions, here = missions?.[missionId], there = missions?.[v?.userMissionID];
+        const at = window.top.vehicles?.[v?.userVehicleID]?.getLatLng?.() || there;
+        const r = x => x * Math.PI / 180;
+        const a = +at.lat, b = +at.lng, c = +here.lat, d = +here.lng;
+        const h = Math.sin(r(c - a) / 2) ** 2 + Math.cos(r(a)) * Math.cos(r(c)) * Math.sin(r(d - b) / 2) ** 2;
+        const km = 12742 * Math.asin(Math.sqrt(h)) * 1.4; // wie das Spiel: 1,4 × Luftlinie
+        return isFinite(km) ? km : null;
+      } catch (e) { return null; }
+    }
+    const fuKmText = km => km === null ? '' : `~${km.toLocaleString('de-DE', { maximumFractionDigits: km < 10 ? 1 : 0 })} km`;
+    const fuInfo = (v, name) => `<span class="rh-fu-name">${esc(name)}</span>
+      <span class="rh-fu-type">${fuType(v) ? `(${esc(fuType(v))})` : ''}</span><span class="rh-fu-km">${v ? fuKmText(fuKm(v)) : ''}</span>`;
     const fuPill = s => `<span class="rh-fu-st" style="background:${FMS_COL[s] || '#5a5a5a'}">${s}</span>`;
     {
       const st = document.createElement('style');
@@ -4476,7 +4500,8 @@ VU mit LKW (LKW frontal gegen LKW),6.200,6,,,,2,,,1,2,,,,,1,,,,,,,4
         .rh-fu .rh-fu-st { flex:none; display:inline-grid; place-items:center; width:20px; height:20px; border-radius:100px; color:#fff;
           font:700 11px Arial, sans-serif; }
         .rh-fu .rh-fu-name { font-weight:700; white-space:nowrap; }
-        .rh-fu .rh-fu-from { flex:1; min-width:0; color:#b1b1b1; font-size:11.5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+        .rh-fu .rh-fu-type { flex:1; min-width:0; color:#b1b1b1; font-size:11.5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+        .rh-fu .rh-fu-km { flex:none; font-size:11.5px; font-variant-numeric:tabular-nums; white-space:nowrap; }
         .rh-fu .rh-fu-x { flex:none; width:22px; height:22px; padding:0; border:0; border-radius:100px; background:transparent; color:#b1b1b1;
           cursor:pointer; font:700 13px/1 Arial, sans-serif; }
         .rh-fu .rh-fu-x:hover { color:#fff; background:rgba(219,17,17,.6); }
@@ -4504,23 +4529,21 @@ VU mit LKW (LKW frontal gegen LKW),6.200,6,,,,2,,,1,2,,,,,1,,,,,,,4
       const queuedAnywhere = new Set(Object.keys(q));
       const cands = [...ownVehicles.values()]
         .filter(v => FU_BUSY.has(v.fms) && v.userMissionID && String(v.userMissionID) !== missionId && !queuedAnywhere.has(String(v.userVehicleID)))
-        .sort((a, b) => (a.userMissionID - b.userMissionID) || callCmp(a.userVehicleName, b.userVehicleName));
+        .sort((a, b) => (fuKm(a) ?? Infinity) - (fuKm(b) ?? Infinity) || callCmp(a.userVehicleName, b.userVehicleName)); // nächste zuerst
       [...fuSel].forEach(id => { if (!cands.some(v => String(v.userVehicleID) === id)) fuSel.delete(id); });
       const html = `
         <div class="card-headline card-headline-danger"><span>Weiteralarmierung</span>${mine.length ? `<span class="rh-fu-cnt">${mine.length}</span>` : ''}</div>
         <div class="card-body">
           ${mine.length ? mine.map(([vid, e]) => {
             const v = ownVehicles.get(String(vid));
-            return `<div class="rh-fu-row">${fuPill(v?.fms ?? '?')}<span class="rh-fu-name">${esc(e.name)}</span>
-              <span class="rh-fu-from" title="fährt danach hierher">noch bei ${esc(fuMissionName(v?.userMissionID || e.from))}</span>
+            return `<div class="rh-fu-row" title="fährt danach hierher">${fuPill(v?.fms ?? '?')}${fuInfo(v, e.name)}
               <button type="button" class="rh-fu-x" data-fu-del="${vid}" title="Weiteralarmierung abbrechen">✕</button></div>`;
           }).join('') : '<div class="rh-fu-empty">Kein Fahrzeug vorgemerkt. Vorgemerkte Fahrzeuge fahren nach ihrem Einsatz (Status 1/2) automatisch hierher.</div>'}
           ${fuPick ? `
             <div class="rh-fu-sub">Fahrzeuge an anderen Einsätzen</div>
             <div class="rh-fu-list">${cands.map(v => `
               <div class="rh-fu-row rh-fu-pick${fuSel.has(String(v.userVehicleID)) ? ' rh-on' : ''}" data-fu-pick="${v.userVehicleID}">
-                ${fuPill(v.fms)}<span class="rh-fu-name">${esc(v.userVehicleName)}</span>
-                <span class="rh-fu-from">${esc(fuMissionName(v.userMissionID))}</span>
+                ${fuPill(v.fms)}${fuInfo(v, v.userVehicleName)}
               </div>`).join('') || '<div class="rh-fu-empty">Gerade ist kein eigenes Fahrzeug an einem anderen Einsatz gebunden.</div>'}</div>
             <div class="rh-fu-acts">
               <button type="button" class="button button-round button-success button-xs${fuSel.size ? '' : ' button-disabled'}" data-fu="save">Vormerken${fuSel.size ? ` (${fuSel.size})` : ''}</button>
