@@ -21,9 +21,10 @@ Alle Funktionen lassen sich an- und ausschalten: auf der Seite **Module** (Zusam
 - **Einsatzinfos:** Mögliche Vergütung direkt in der Einsatzliste.
 - **Einsatzliste sortieren:** Wie im Spiel, nach Alarmierung, Restzeit, Vergütung oder Entfernung zur nächsten eigenen Wache. Der Pfeil dreht die Richtung um. Einsätze und Freigaben merken sich ihre Sortierung getrennt.
 - **Eigene Fahrzeuge bei Freigaben:** Ein Symbol zeigt, wie viele deiner Fahrzeuge bei einer Verbandsfreigabe sind. Ab einer einstellbaren Anzahl gilt sie als versorgt (grün) und rutscht ans Ende der Liste.
+- **Freigaben-Empfehlung:** Die drei Verbandsfreigaben mit dem besten Verdienst für die Fahrzeit bekommen „★ Empfohlen“. Bei „Freigaben“ lässt sich auch danach sortieren. Gerechnet wird Verbandsvergütung geteilt durch Fahrzeit plus 10 Minuten; die Fahrzeit ist geschätzt, vom nächsten passenden freien Fahrzeug aus.
 - **Ankunftszeit (ETA):** An jedem fahrenden eigenen Fahrzeug in der Wachenliste steht die Restfahrzeit. Gelb heißt Anfahrt zum Einsatz, pink Transport, grau Rückfahrt zur Wache. Die Uhrzeit der Ankunft zeigt der Tooltip. Im Einsatzfenster steht sie bei „Fahrzeuge auf Anfahrt“. Die Zeit stammt aus der Route, die das Spiel auf der Karte abfährt.
 - **Wachen-Notizen:** Eigene Notizen an jeder Wache.
-- **Personal:** Vorhandenes und benötigtes Personal pro Wache.
+- **Personal:** Vorhandenes und benötigtes Personal pro Wache (nicht bei Leitstellen, Schulen und Krankenhäusern).
 - **Personal-Mehrfachauswahl:** Im Wachenfenster (Reiter „Personal“) mehrere Personen auf einmal auswählen – per Kästchen, Shift für einen Bereich oder nach Merkmal (z. B. „ohne Lehrgang Gefahrgut“) – und gemeinsam einem Fahrzeug zuweisen oder für Lehrgänge vormerken.
 - **Tagesleiste:** Eigene Einsätze, freie Fahrzeuge und Tagesverdienst in der Kopfzeile.
 - **Reiter-Zähler:** Neue und gesamte Einsätze an den Reitern „Einsätze“ und „Freigaben“.
@@ -46,6 +47,7 @@ Alle Funktionen lassen sich an- und ausschalten: auf der Seite **Module** (Zusam
 - Als „machbar“ gilt ein Einsatz, wenn die benötigten Fahrzeuge vorhanden sind. RTW/NEF für Patienten und Personal werden nicht geprüft.
 
 **Realbau**
+- **Leitstellen:** Die Wachen stehen wie im Spiel unter ihrer Leitstelle. Zugeklappt verschwinden alle untergeordneten Gebäude, der Kopf zeigt weiter Anzahl, Stand und Kosten. Auch vorgemerkte Wachen lassen sich einer Leitstelle zuordnen.
 - **Soll/Ist pro Wache:** Trag ein, welche echten Fahrzeuge an einer Wache stehen. Das Skript vergleicht mit deinem Spielstand und zeigt, was noch fehlt und was es kostet (Preise aus dem Fahrzeug-Shop). Mit „Ist übernehmen“ startest du vom aktuellen Bestand. Pro Fahrzeug lässt sich ein Funkrufname vormerken.
 - **Realbau im Wachenfenster:** Im Reiter „Fahrzeuge“ jeder Wache zeigt eine Karte Soll/Ist, was noch fehlt, die Kosten und die vorgemerkten Funkrufnamen (✓ wenn schon vorhanden).
 - **Kosten inkl. Ausbau:** Fehlen Stellplätze für die geplanten Fahrzeuge, rechnet das Skript den Ausbau mit ein (Staffel: Stufe 1–3 je 5.000, 4–6 je 10.000 …). Die Start-Stellplätze je Wachentyp (z. B. Polizei 2, Rettungswache 1) liest es aus dem Wachenfenster.
@@ -59,6 +61,7 @@ Alle Funktionen lassen sich an- und ausschalten: auf der Seite **Module** (Zusam
 **Einsatzfenster**
 - **Freigabe-Hinweis:** Das Skript merkt sich bei eigenen Einsätzen Lagemeldung und Fahrzeuge vor Ort und lernt aus dem Münzverlauf, was die Variante gebracht hat. Ab welchem Betrag sich eine Freigabe lohnt, stellst du selbst ein.
 - **Einsatz-Check:** Benötigte Fahrzeuge, was schon vor Ort, unterwegs oder ausgewählt ist, dazu Vergütung und Dauer.
+- **Notarzt-Anzeige:** Neben „Patienten vor Ort“ steht, wie viele Notärzte gebraucht werden oder schon da sind.
 - **Listenfilter:** „Nur benötigte“ und ein Umkreis in km.
 - **Hotkeys (frei belegbar):** Alarmieren, Freigeben, Anlegen, mit Zusatztaste jeweils auch „& Schließen“ bzw. „& öffnen“. Mit **A** / **D** springst du zum vorherigen bzw. nächsten Einsatz, mit **Alt+Enter** alarmierst du und springst danach zum nächsten Einsatz.
 - **Weiteralarmierung:** Im Einsatzfenster merkst du Fahrzeuge vor, die noch an einem anderen Einsatz gebunden sind. Sobald sie dort fertig sind (Status 1/2), alarmiert das Skript sie automatisch zu diesem Einsatz. Dafür muss die Leitstelle offen sein. Ist der Zieleinsatz vorher erledigt, verfällt die Vormerkung. Mit ✕ brichst du sie ab.

@@ -41,6 +41,8 @@
     missionSortDirShared: 'asc',
     shareThreshold: 5000,    // ab diesem Betrag lohnt sich eine Freigabe (0 = kein Hinweis)
     sharedMine: true,        // Freigaben: Symbol mit Anzahl eigener alarmierter Fahrzeuge
+    shareTip: true,          // Freigaben: Empfehlung nach Verdienst und Fahrzeit
+    naBadge: true,           // Einsatzfenster: benötigte Notärzte neben "Patienten vor Ort"
     variantCheck: true,      // Kontrollzentrum: Varianten-Checker
     sharedEnough: 4,         // ab so vielen eigenen Fahrzeugen gilt eine Freigabe als versorgt
     headerStats: true,       // Statistik-Leiste in der Kopfzeile
@@ -54,6 +56,7 @@
     speedBar: true,          // Einsatz-Tempo über der Einsatzliste
     ccWide: false,           // Kontrollzentrum über die ganze Breite
     ccPage: 'modules',       // zuletzt geöffnete Seite
+    rbCollapsed: [],         // Realbau: zugeklappte Leitstellen
     realbauDept: true,       // Wachenfenster: Realbau-Karte (Soll/Ist) im Reiter Fahrzeuge
     plannedInShop: true,     // Gebäude-Kauf: vorgemerkte Wachen anzeigen
     followup: true,          // Weiteralarmierung
@@ -693,13 +696,15 @@
     ['time',      'Restzeit'],
     ['credits',   'Vergütung'],
     ['distance',  'Entfernung'],
+    ['tip',       'Empfehlung'], // nur bei Freigaben
   ];
-  const SORT_DEFAULT_DIR = { default: 'asc', unalarmed: 'asc', time: 'asc', credits: 'desc', distance: 'asc' };
+  const SORT_DEFAULT_DIR = { default: 'asc', unalarmed: 'asc', time: 'asc', credits: 'desc', distance: 'asc', tip: 'desc' };
   const SORT_LABELS = { // [Pfeil runter, Pfeil hoch]
     unalarmed: ['Unalarmierte zuerst', 'Alarmierte zuerst'],
     time:      ['Kürzeste Restzeit', 'Längste Restzeit'],
     credits:   ['Min. Vergütung', 'Max. Vergütung'],
     distance:  ['Nächste zuerst', 'Weiteste zuerst'],
+    tip:       ['Schwächste zuerst', 'Beste Empfehlung zuerst'],
   };
   // Einsätze und Freigaben merken sich Sortierung und Richtung getrennt
   const sortKeys = shared => shared
@@ -709,6 +714,10 @@
   const sharedTabOpen = () => !!document.getElementById('missions-container-shared')?.getClientRects().length;
   let ownByMission = new Map();   // Einsatz-ID -> Anzahl eigener Fahrzeuge
   let buildingSpots = [];         // Standorte deiner Wachen (für "Entfernung")
+  // ---------- Freigaben-Empfehlung ----------
+  let ownList = [], spotById = new Map(), shareCats = null;
+  let shareTips = new Map();      // Einsatz-ID -> { rank, score, money, minutes, vehicle }
+  const needsSpots = () => usesSort('distance') || settings.shareTip;
   const firstSeen = new Map(); let seenCounter = 0;
 
   const sortCss = document.createElement('style');
@@ -725,6 +734,8 @@
       background:#3c414b; color:#fff; font-size:10.5px; font-weight:700; line-height:16px; cursor:default; }
     .rh-mine svg { width:11px; height:11px; }
     .rh-mine.rh-enough { background:#28a745; }
+    .rh-tip { display:inline-block; margin:3px 0 0 4px; padding:0 7px; border-radius:20px; background:#FFB300; color:#21242b;
+      font-size:10.5px; font-weight:700; line-height:16px; cursor:default; }
   `;
   document.head.appendChild(sortCss);
 
@@ -909,6 +920,7 @@
     const mode = settings[k.mode] || 'default';
     const up = settings[k.dir] === 'desc';
     for (const o of sortSelect.options) {
+      if (o.value === 'tip') o.hidden = o.disabled = !(sharedTabOpen() && settings.shareTip);
       const text = o.value === mode && SORT_LABELS[mode] ? SORT_LABELS[mode][up ? 1 : 0] : SORTS.find(x => x[0] === o.value)[1];
       if (o.textContent !== text) o.textContent = text;
     }
@@ -920,7 +932,7 @@
   }
   function sortChanged() {
     saveSettings();
-    if (usesSort('distance') && !buildingSpots.length) loadBuildingSpots();
+    if (needsSpots() && !buildingSpots.length) loadBuildingSpots();
     if (!usesSort('default')) loadOwnVehicles();
     applyMissionSort();
   }
@@ -939,12 +951,16 @@
   document.addEventListener('click', () => setTimeout(updateSortBar, 100), true);
 
   async function loadOwnVehicles() {
-    if (!settings.sharedMine && settings.missionSort === 'default' && settings.missionSortShared === 'default') return;
+    if (!settings.sharedMine && !settings.shareTip && settings.missionSort === 'default' && settings.missionSortShared === 'default') return;
     try {
       const list = await fetch('/api/userVehicles').then(r => r.json());
       const map = new Map();
       list.forEach(v => { if (v.userMissionID) map.set(String(v.userMissionID), (map.get(String(v.userMissionID)) || 0) + 1); });
       ownByMission = map;
+      ownList = list;
+      if (settings.shareTip && !shareCats) {
+        shareCats = typeof vehicleCategories !== 'undefined' ? vehicleCategories : await fetch('/api/vehicleCategories').then(r => r.json());
+      }
       decorateMissions();
     } catch (e) { console.warn('[ReSi-Helfer] userVehicles fehlgeschlagen', e); }
   }
@@ -952,6 +968,7 @@
     try {
       const list = await fetch('/api/userBuildings').then(r => r.json());
       buildingSpots = list.map(b => b.location).filter(l => l && isFinite(l.lat) && isFinite(l.lng));
+      spotById = new Map(list.filter(b => isFinite(b.location?.lat) && isFinite(b.location?.lng)).map(b => [String(b.userBuildingID), b.location]));
       applyMissionSort();
     } catch (e) { console.warn('[ReSi-Helfer] userBuildings fehlgeschlagen', e); }
   }
@@ -990,6 +1007,76 @@
     renderFa(chip);
   }
 
+  // Fahrzeit schätzen: Das Spiel rechnet die Entfernung als 1,4 × Luftlinie (so steht sie im Einsatzfenster).
+  // Die Dauer je Strecke ist an laufenden Fahrten gemessen: kurz etwa 65 km/h, weit bis etwa 185 km/h.
+  const ROAD_FACTOR = 1.4;
+  const DRIVE_POINTS = [[0, 0], [2, 108], [13, 460], [111, 2164], [125, 2420]]; // [km, Sekunden]
+  function driveSeconds(km) {
+    let i = 1;
+    while (i < DRIVE_POINTS.length - 1 && km > DRIVE_POINTS[i][0]) i++;
+    const [k0, s0] = DRIVE_POINTS[i - 1], [k1, s1] = DRIVE_POINTS[i];
+    return s0 + (km - k0) * (s1 - s0) / (k1 - k0);
+  }
+  function airKm(a, b) {
+    const r = x => x * Math.PI / 180;
+    const h = Math.sin(r(b.lat - a.lat) / 2) ** 2 + Math.cos(r(a.lat)) * Math.cos(r(b.lat)) * Math.sin(r(b.lng - a.lng) / 2) ** 2;
+    return 12742 * Math.asin(Math.sqrt(h));
+  }
+
+  // Rangfolge der Freigaben: Verbandsverdienst je Minute (Fahrzeit + 10 Minuten, damit nicht jeder Kleinsteinsatz nebenan gewinnt)
+  function computeShareTips() {
+    const tips = [];
+    if (settings.shareTip && shareCats && spotById.size) {
+      const free = ownList.filter(v => (v.fms === 1 || v.fms === 2) && spotById.has(String(v.userBuildingID)));
+      const now = Date.now();
+      for (const el of document.querySelectorAll('#missions-container-shared .mission-list-mission[usermissionid]')) {
+        const id = el.getAttribute('usermissionid');
+        const live = window.ControlCenter?.missions?.[id];
+        const type = missionTypeOf(el);
+        const lat = +live?.lat, lng = +live?.lng;
+        if (!type || !isFinite(lat) || !isFinite(lng)) continue;
+        if (ownByMission.get(id) || (live.ownParticipation && live.ownParticipation !== 'false')) continue; // schon dabei
+        const needed = Object.keys(type.neededVehicles || {});
+        if (type.patients) needed.push('rtw');
+        const ids = new Set(needed.flatMap(c => [...categoryIds(shareCats, c)]));
+        let best = null;
+        for (const v of free) {
+          if (!ids.has(v.vehicleID)) continue;
+          const sec = driveSeconds(airKm(spotById.get(String(v.userBuildingID)), { lat, lng }) * ROAD_FACTOR);
+          if (!best || sec < best.sec) best = { sec, vehicle: v.userVehicleName };
+        }
+        if (!best) continue; // kein passendes Fahrzeug frei
+        const end = Date.parse(live.finishTime);
+        if (end && end - now < best.sec * 1000) continue; // vorbei, bevor du ankommst
+        const money = Math.round((type.maxCredits || type.credits) * 0.8);
+        const minutes = Math.max(1, Math.round(best.sec / 60));
+        tips.push({ id, money, minutes, vehicle: best.vehicle, score: money / (minutes + 10) });
+      }
+    }
+    tips.sort((a, b) => b.score - a.score);
+    shareTips = new Map(tips.map((t, i) => [t.id, { ...t, rank: i + 1 }]));
+  }
+
+  // "★ Empfohlen" an den drei besten Freigaben
+  function renderShareTips() {
+    computeShareTips();
+    for (const m of document.querySelectorAll('#missions-container-shared .mission-list-mission')) {
+      const tip = shareTips.get(m.getAttribute('usermissionid'));
+      let chip = m.querySelector('.rh-tip');
+      if (!tip || tip.rank > 3) { chip?.remove(); continue; }
+      const key = `${tip.rank}|${tip.minutes}|${tip.money}|${tip.vehicle}`;
+      if (chip?.dataset.k === key) continue;
+      if (!chip) {
+        chip = document.createElement('span');
+        chip.className = 'rh-tip';
+        m.querySelector('.mission-list-text')?.appendChild(chip);
+      }
+      chip.dataset.k = key;
+      chip.textContent = `★ Empfohlen · ca. ${tip.minutes} Min.`;
+      chip.title = `Platz ${tip.rank}: bis ${tip.money.toLocaleString('de-DE')} Münzen, ca. ${tip.minutes} Min. Anfahrt mit ${tip.vehicle} (geschätzt)`;
+    }
+  }
+
   // Sortiert, indem die Einträge in der passenden Reihenfolge neu angehängt werden.
   // Nur wenn sich die Reihenfolge wirklich ändert – sonst würde jede Änderung eine neue auslösen.
   // Unbekannte Werte (Infinity) stehen in beiden Richtungen unten
@@ -1001,12 +1088,14 @@
   }
   function applyMissionSort() {
     updateSortBar();
+    renderShareTips();
     sortBar.style.display = settings.missionSortBar ? '' : 'none';
     const now = Date.now();
     for (const c of missionContainers) {
       const shared = c.id === 'missions-container-shared';
       const k = sortKeys(shared);
-      const mode = settings.missionSortBar ? (settings[k.mode] || 'default') : 'default';
+      let mode = settings.missionSortBar ? (settings[k.mode] || 'default') : 'default';
+      if (mode === 'tip' && !(shared && settings.shareTip)) mode = 'default';
       const factor = settings[k.dir] === 'desc' && mode !== 'default' ? -1 : 1;
       // auch verschachtelte Einträge finden (nicht nur direkte Kinder der Liste)
       const items = [...c.querySelectorAll('.mission-list-mission')];
@@ -1030,6 +1119,8 @@
         } else if (mode === 'credits') {
           const t = missionTypeOf(el);
           primary = t ? (t.maxCredits || t.credits || 0) : Infinity;
+        } else if (mode === 'tip') {
+          primary = shareTips.get(id)?.score ?? Infinity; // ohne Empfehlung ans Ende
         } else if (mode === 'distance') {
           const pin = el.querySelector('.mapLocate');
           primary = nearestKm(+(live.lat ?? pin?.getAttribute('lat')), +(live.lng ?? pin?.getAttribute('lng')));
@@ -1062,7 +1153,7 @@
     window.socket?.on('vehicleFMS', () => { clearTimeout(t); t = setTimeout(loadOwnVehicles, 1500); });
   } catch (e) { /* ohne Socket reicht das Intervall */ }
   loadOwnVehicles();
-  if (usesSort('distance')) loadBuildingSpots();
+  if (needsSpots()) loadBuildingSpots();
 
   missionContainers.forEach(c => observe(c, decorateMissions, { attributes: true, attributeFilter: ['finishtime'] }));
   setInterval(tickCountdowns, 1000);
@@ -1093,7 +1184,7 @@
   // =====================================================================
   // Symbol in der Kopfleiste öffnet das Kontrollzentrum
   // =====================================================================
-  const VERSION = '0.23.0';
+  const VERSION = '0.24.0';
   // Name und Erklärung je Einstellung – gleich auf der Modul-Seite und in den Einstellungen
   const FEATURES = {
     speedBar:        ['Einsatz-Tempo',            'Pause, 30 s, 1 min … direkt über der Einsatzliste umstellen'],
@@ -1101,6 +1192,8 @@
     missionInfo:     ['Vergütung in der Liste',   'Mögliche Münzen an jedem Einsatz'],
     countdown:       ['Restzeit-Countdown',       'Restzeit neben laufenden Einsätzen'],
     sharedMine:      ['Mein Anteil an Freigaben', 'Wie viele deiner Fahrzeuge bei einer Freigabe sind'],
+    shareTip:        ['Freigaben-Empfehlung',     'Markiert die Freigaben mit dem besten Verdienst für die Fahrzeit'],
+    naBadge:         ['Notarzt-Anzeige',          'Wie viele Notärzte die Patienten vor Ort brauchen'],
     tabCounters:     ['Zähler an den Reitern',    'Neue und gesamte Einsätze bei „Einsätze“ und „Freigaben“'],
     missionBox:      ['Einsatz-Check',            'Benötigte Fahrzeuge, Vergütung und Dauer'],
     listBar:         ['Fahrzeugfilter',           '„Nur benötigte“ und Umkreis über der Fahrzeugliste'],
@@ -1136,8 +1229,10 @@
     ['list',     ['missionSortBar']],
     ['list',     ['missionInfo', 'countdown'], 'Vergütung & Restzeit', 'Münzen und Countdown direkt an jedem Einsatz', 'list'],
     ['list',     ['sharedMine'], null, null, 'list'],
+    ['list',     ['shareTip']],
     ['list',     ['tabCounters']],
     ['mission',  ['missionBox'], null, null, 'mission'],
+    ['mission',  ['naBadge']],
     ['mission',  ['listBar'], null, null, 'mission'],
     ['mission',  ['followup']],
     ['mission',  ['alarmFax']],
@@ -1210,7 +1305,7 @@
     renderHeaderStats();
     renderTabCounters();
     loadOwnVehicles();
-    if (usesSort('distance') && !buildingSpots.length) loadBuildingSpots();
+    if (needsSpots() && !buildingSpots.length) loadBuildingSpots();
     if (settings.personnel && !buildingInfo.size) loadBuildings(); else decoratePersonnel();
   }
 
@@ -1355,12 +1450,14 @@
     } catch (e) { console.warn('[ReSi-Helfer] userBuildings fehlgeschlagen', e); }
   }
 
+  // Gebäude ohne eigenes Personal: Feuerwehrschule, Krankenhaus, Polizeischule, Leitstelle, Rettungsdienstschule
+  const NO_STAFF_TYPES = new Set([2, 4, 7, 8, 9]);
   function decoratePersonnel() {
     departments.querySelectorAll('.card[userdepartmentid]').forEach(card => {
       const tools = card.querySelector('.card-headline .card-tools');
       let chip = card.querySelector('.rh-pers');
       const b = buildingInfo.get(card.getAttribute('userdepartmentid'));
-      if (!settings.personnel || !b || !tools) { chip?.remove(); return; }
+      if (!settings.personnel || !b || !tools || NO_STAFF_TYPES.has(b.buildingType)) { chip?.remove(); return; }
       if (!chip) {
         chip = document.createElement('span');
         chip.className = 'rh-pers';
@@ -1703,6 +1800,8 @@
     realbauDept:   '<path d="M3 21V9l9-6 9 6v12"/><path d="M9 21v-6h6v6"/>',
     personnel:     '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.5a3.5 3.5 0 0 1 0 7M21.5 20a6.5 6.5 0 0 0-4-6"/>',
     hotkeys:       '<rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/>',
+    shareTip:      '<path d="M12 3l2.7 5.6 6.1.8-4.5 4.2 1.1 6.1L12 16.8l-5.4 2.9 1.1-6.1-4.5-4.2 6.1-.8z"/>',
+    naBadge:       '<circle cx="12" cy="7" r="3.5"/><path d="M5 21v-2a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v2M12 15v4M10 17h4"/>',
     gear:          '<circle cx="12" cy="12" r="3.2"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M18.7 5.3l-2.1 2.1M7.4 16.6l-2.1 2.1"/>',
     missionNewFocus:'<rect x="3" y="7" width="18" height="10" rx="2"/><path d="M8 10v4"/>',
   };
@@ -1861,6 +1960,14 @@
     /* ---- Realbau ---- */
     #rh-cc .rh-rb-st { background:#21242b; border-radius:12.5px; margin-bottom:12px; overflow:hidden; }
     #rh-cc .rh-rb-head { display:flex; align-items:center; gap:12px; padding:8px 14px; background:var(--org, #DB1111); cursor:pointer; user-select:none; }
+    #rh-cc .rh-rb-cc { margin-bottom:8px; }
+    #rh-cc .rh-rb-cchead { display:flex; align-items:center; gap:10px; padding:9px 14px; border-radius:15px; background:#636e72; cursor:pointer; user-select:none; }
+    #rh-cc .rh-rb-cchead b { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:14px; }
+    #rh-cc .rh-rb-cchead .rh-caret { display:inline-block; transition:transform .15s; }
+    #rh-cc .rh-rb-cc:not(.rh-open) > .rh-rb-cchead .rh-caret { transform:rotate(-90deg); }
+    #rh-cc .rh-rb-cchead .rh-rb-prog { margin-left:auto; font-size:12px; white-space:nowrap; }
+    #rh-cc .rh-rb-ccbody { margin:8px 0 0 10px; padding-left:10px; border-left:3px solid #636e72; }
+    #rh-cc .rh-rb-free { margin:14px 0 8px; color:#b1b1b1; font-size:12px; font-weight:700; text-transform:uppercase; letter-spacing:.04em; }
     #rh-cc .rh-rb-head b { font-size:14px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
     #rh-cc .rh-rb-prog { margin-left:auto; font-weight:700; font-variant-numeric:tabular-nums; white-space:nowrap; }
     #rh-cc .rh-rb-bar { width:110px; height:6px; border-radius:3px; background:rgba(0,0,0,.3); overflow:hidden; flex:none; }
@@ -2204,15 +2311,17 @@ VU mit LKW (LKW frontal gegen LKW),6.200,6,,,,2,,,1,2,,,,,1,,,,,,,4
     return { name: name.trim(), coins: +coins.replace('.', ''), need: BRV_COLS.map((c, i) => [c, +n[i] || 0]).filter(x => x[1]) };
   });
 
+  // Alle Fahrzeugtypen, die eine Kategorie erfüllen (über die Rollen, z. B. "lf" -> auch HLF)
+  function categoryIds(cats, key) {
+    const seen = new Set(), todo = [key];
+    while (todo.length) { const c = todo.pop(); if (!seen.has(c)) { seen.add(c); todo.push(...(cats[c]?.roles || [])); } }
+    return new Set([...seen].flatMap(c => cats[c]?.ids || []));
+  }
+
   // Größtmögliche Zuordnung Fahrzeuge -> Anforderungen (jedes Fahrzeug zählt nur einmal).
   // Abrollbehälter zählen nur so weit, wie Wechsellader vorhanden sind.
   function variantMissing(need, counts, cats) {
-    const roleSet = key => {
-      const out = new Set(), todo = [key];
-      while (todo.length) { const c = todo.pop(); if (!out.has(c)) { out.add(c); todo.push(...(cats[c]?.roles || [])); } }
-      return out;
-    };
-    const idsOf = key => new Set([...roleSet(key)].flatMap(k => cats[k]?.ids || []));
+    const idsOf = key => categoryIds(cats, key);
     const abIds = idsOf('abs');
     const carriers = [...idsOf('wlf_fw')].reduce((s, id) => s + (counts[id] || 0), 0);
     const cap = {}; // Restkapazitäten: cap[von][nach]
@@ -2955,9 +3064,63 @@ VU mit LKW (LKW frontal gegen LKW),6.200,6,,,,2,,,1,2,,,,,1,,,,,,,4
   // vorgemerkte Wachen als "Gebäude" darstellen, damit sie wie echte Wachen behandelt werden
   const plannedAsBuildings = () => rbPlanned.map(p => ({
     userBuildingID: p.id, userBuildingName: p.name, buildingType: +p.buildingType, level: 1, planned: true, note: p.note || '',
+    assignedControlCenterID: p.cc || null,
   }));
 
   const ORG_COLORS = { 1: '#DB1111', 2: '#F36F22', 3: '#2980b9', 4: '#636e72' }; // wie die Wachenliste des Spiels
+
+  // ---------- Leitstellen: dieselbe Unterordnung wie im Spiel ----------
+  const CC_TYPE = 8; // Gebäudetyp "Leitstelle"
+  const controlCenters = () => (rbBuildings || []).filter(b => b.buildingType === CC_TYPE)
+    .sort((a, b) => a.userBuildingName.localeCompare(b.userBuildingName, 'de'));
+  // übergeordnete Leitstelle eines Gebäudes (nur wenn es sie noch gibt)
+  const parentCc = (b, ccs) => ccs.find(c => c.userBuildingID === +b.assignedControlCenterID && c.userBuildingID !== b.userBuildingID);
+
+  // Baut aus den Wachen den Baum: Leitstelle > untergeordnete Leitstellen > Wachen; ohne Leitstelle steht unten
+  function stationTree(stations, stationHtml) {
+    const ccs = controlCenters(), seen = new Set();
+    const collapsed = new Set(settings.rbCollapsed);
+    const under = id => stations.filter(s => parentCc(s.b, ccs)?.userBuildingID === id);
+    const subs = id => ccs.filter(c => parentCc(c, ccs)?.userBuildingID === id);
+    // alle Wachen unterhalb einer Leitstelle, auch die der Unter-Leitstellen (für die Summen im Kopf)
+    const below = (id, path = new Set()) => path.has(id) ? [] :
+      under(id).concat(...subs(id).map(c => below(c.userBuildingID, new Set(path).add(id))));
+    const node = c => {
+      const id = c.userBuildingID;
+      if (seen.has(id)) return ''; // Schutz gegen Zuordnungen im Kreis
+      seen.add(id);
+      const all = below(id);
+      const open = !collapsed.has(String(id));
+      const soll = all.reduce((t, s) => t + s.r.sollSum, 0);
+      const done = all.reduce((t, s) => t + s.r.done, 0);
+      const cost = all.reduce((t, s) => t + (s.r.planned || s.r.isNew ? s.r.cost : 0), 0);
+      const inner = subs(id).map(node).join('') + under(id).map(stationHtml).join('');
+      return `
+        <div class="rh-rb-cc${open ? ' rh-open' : ''}">
+          <div class="rh-rb-cchead" data-rb-toggle="cc:${id}" title="${open ? 'Zuklappen' : 'Aufklappen'}">
+            <span class="rh-caret">▾</span>
+            <b>${esc(c.userBuildingName)}</b>
+            ${mapPin(c.location)}
+            <span class="rh-rb-prog">${all.length} ${all.length === 1 ? 'Wache' : 'Wachen'}${soll ? ` · ${done} / ${soll}` : ''}</span>
+            ${cost ? `<span class="rh-rb-headcost">${nf(cost)} Münzen</span>` : ''}
+          </div>
+          ${open ? `<div class="rh-rb-ccbody">${inner || '<div class="rh-st-empty">Keine Wachen mit Fahrzeugen zugeordnet.</div>'}</div>` : ''}
+        </div>`;
+    };
+    const roots = ccs.filter(c => !parentCc(c, ccs));
+    const html = roots.map(node).join('');
+    const free = stations.filter(s => !parentCc(s.b, ccs));
+    return html + (html && free.length ? '<div class="rh-rb-free">Ohne Leitstelle</div>' : '') + free.map(stationHtml).join('');
+  }
+
+  // Alle Leitstellen über einem Gebäude aufklappen (beim Sprung direkt zu einer Wache)
+  function expandParents(buildingId) {
+    const ccs = controlCenters();
+    let b = [...(rbBuildings || []), ...plannedAsBuildings()].find(x => String(x.userBuildingID) === String(buildingId));
+    const open = new Set();
+    while (b && (b = parentCc(b, ccs)) && !open.has(String(b.userBuildingID))) open.add(String(b.userBuildingID));
+    if (settings.rbCollapsed.some(id => open.has(id))) { settings.rbCollapsed = settings.rbCollapsed.filter(id => !open.has(id)); saveSettings(); }
+  }
 
   function renderRealbau(body, h2, p) {
     h2.textContent = 'Realbau';
@@ -3029,6 +3192,8 @@ VU mit LKW (LKW frontal gegen LKW),6.200,6,,,,2,,,1,2,,,,,1,,,,,,,4
         <b>Neue Wache vormerken</b>
         <input type="text" id="rh-rbp-name" placeholder="Name, z. B. FF Oerlenbach" maxlength="80">
         <select id="rh-rbp-type">${deptTypes.map(t => `<option value="${t.buildingID}">${esc(t.buildingName)} (${nf(t.shopMuenzen || t.defaultMuenzen)})</option>`).join('')}</select>
+        <select id="rh-rbp-cc" title="Leitstelle, der die Wache untergeordnet wird"><option value="">Ohne Leitstelle</option>${
+          controlCenters().map(c => `<option value="${c.userBuildingID}">${esc(c.userBuildingName)}</option>`).join('')}</select>
         <input type="text" id="rh-rbp-note" placeholder="Notiz / Adresse (optional)" maxlength="200">
         <div class="rh-cc-btns">
           <button class="rh-btn rh-pos-btn" data-rb-act="planSave">Vormerken</button>
@@ -3047,7 +3212,7 @@ VU mit LKW (LKW frontal gegen LKW),6.200,6,,,,2,,,1,2,,,,,1,,,,,,,4
         <button class="rh-btn" data-rb-act="planForm">${rbForm ? '× Abbrechen' : '+ Wache vormerken'}</button>
       </div>
       ${form}
-      ${stations.map(({ b, r }) => {
+      ${stationTree(stations, ({ b, r }) => {
         const open = rbOpen.has(String(b.userBuildingID));
         const pct = r.sollSum ? Math.round(r.done / r.sollSum * 100) : 0;
         const options = r.cat.slice().sort((x, y) => x.name.localeCompare(y.name, 'de'))
@@ -3077,6 +3242,8 @@ VU mit LKW (LKW frontal gegen LKW),6.200,6,,,,2,,,1,2,,,,,1,,,,,,,4
                 <button class="rh-btn" data-rb-act="add" data-b="${b.userBuildingID}">+ Ins Soll</button>` : ''}
               ${r.isNew ? `
                 <button class="rh-btn" data-rb-act="planRename" data-b="${b.userBuildingID}">Umbenennen / Notiz</button>
+                <select data-rbp-cc="${b.userBuildingID}" title="Leitstelle zuordnen"><option value="">Ohne Leitstelle</option>${controlCenters().map(c =>
+                  `<option value="${c.userBuildingID}"${c.userBuildingID === +b.assignedControlCenterID ? ' selected' : ''}>${esc(c.userBuildingName)}</option>`).join('')}</select>
                 ${sameType.length ? `<select data-rb-link="${b.userBuildingID}" title="Wurde die Wache gebaut? Dann hier die echte Wache wählen">
                     ${sameType.map(x => `<option value="${x.userBuildingID}">${esc(x.userBuildingName)}</option>`).join('')}</select>
                   <button class="rh-btn" data-rb-act="planLink" data-b="${b.userBuildingID}" title="Soll und Funkrufnamen auf die gebaute Wache übertragen">Ist gebaut → übernehmen</button>` : ''}
@@ -3086,7 +3253,7 @@ VU mit LKW (LKW frontal gegen LKW),6.200,6,,,,2,,,1,2,,,,,1,,,,,,,4
             </div>
           </div>` : ''}
         </div>`;
-      }).join('') || '<div class="rh-st-empty">Keine Wachen mit Fahrzeugen gefunden.</div>'}
+      }) || '<div class="rh-st-empty">Keine Wachen mit Fahrzeugen gefunden.</div>'}
       <div class="rh-st-foot"><span>${rbError || `Stand ${new Date(rbLoaded).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })} · Fahrzeugpreise aus dem Shop · Ausbau geschätzt (Start-Stellplätze je Wachentyp, Stufe 1–3: 5.000, 4–6: 10.000 … je Stellplatz)`}</span>
         <button class="rh-btn" data-rb-act="reload" ${rbLoading ? 'disabled' : ''}>${rbLoading ? 'Lädt …' : 'Aktualisieren'}</button></div>`;
     if (rbForm) document.getElementById('rh-rbp-name')?.focus();
@@ -3097,6 +3264,7 @@ VU mit LKW (LKW frontal gegen LKW),6.200,6,,,,2,,,1,2,,,,,1,,,,,,,4
     rbOpen.clear();
     rbOpen.add(String(buildingId));
     rbAutoOpened = true;
+    expandParents(buildingId);
     openCenter('realbau');
   };
   // Wurde das Soll in einem anderen Fenster geändert, neu einlesen
@@ -3112,6 +3280,12 @@ VU mit LKW (LKW frontal gegen LKW),6.200,6,,,,2,,,1,2,,,,,1,,,,,,,4
 
   function onRealbauClick(el) {
     const tog = el.dataset.rbToggle;
+    if (tog?.startsWith('cc:')) {
+      const id = tog.slice(3);
+      settings.rbCollapsed = settings.rbCollapsed.includes(id) ? settings.rbCollapsed.filter(x => x !== id) : [...settings.rbCollapsed, id];
+      saveSettings();
+      return renderCenter();
+    }
     if (tog) { rbOpen.has(tog) ? rbOpen.delete(tog) : rbOpen.add(tog); return renderCenter(); }
     const act = el.dataset.rbAct, b = el.dataset.b, v = el.dataset.v;
     const q = sel => document.querySelector('#rh-cc ' + sel);
@@ -3122,7 +3296,7 @@ VU mit LKW (LKW frontal gegen LKW),6.200,6,,,,2,,,1,2,,,,,1,,,,,,,4
       const name = q('#rh-rbp-name')?.value.trim();
       if (!name) { q('#rh-rbp-name')?.focus(); return; }
       const id = 'p' + Date.now().toString(36);
-      rbPlanned.push({ id, name, buildingType: +q('#rh-rbp-type')?.value || 1, note: q('#rh-rbp-note')?.value.trim() || '' });
+      rbPlanned.push({ id, name, buildingType: +q('#rh-rbp-type')?.value || 1, note: q('#rh-rbp-note')?.value.trim() || '', cc: +q('#rh-rbp-cc')?.value || null });
       rbForm = false;
       rbOpen.add(id);
       rbCatalog[rbPlanned[rbPlanned.length - 1].buildingType] ||= readJSON('resiHelfer.shop.' + rbPlanned[rbPlanned.length - 1].buildingType, null)?.list || [];
@@ -3750,6 +3924,12 @@ VU mit LKW (LKW frontal gegen LKW),6.200,6,,,,2,,,1,2,,,,,1,,,,,,,4
   }
 
   function onCenterChange(e) {
+    const moved = e.target.dataset.rbpCc; // vorgemerkte Wache einer Leitstelle zuordnen
+    if (moved !== undefined) {
+      const entry = rbPlanned.find(x => x.id === moved);
+      if (entry) { entry.cc = +e.target.value || null; saveRealbau(); expandParents(moved); renderCenter(); }
+      return;
+    }
     // Funkrufname im Realbau geändert
     const nb = e.target.dataset.rbnB;
     if (nb !== undefined) {
@@ -4391,6 +4571,41 @@ VU mit LKW (LKW frontal gegen LKW),6.200,6,,,,2,,,1,2,,,,,1,,,,,,,4
     setInterval(() => {
       if (settings.followup && (fuPick || Object.values(readJSON(FU_KEY, {})).some(e => String(e.to) === missionId))) refreshOwnVehicles();
     }, 5000);
+
+    // ---------- Notarzt-Anzeige neben "Patienten vor Ort" ----------
+    {
+      const list = document.getElementById('missionPatients');
+      const tab = document.querySelector('a.tab[for="patients"]');
+      if (list && tab) {
+        const st = document.createElement('style');
+        st.textContent = `
+          .rh-na { display:inline-flex; align-items:center; margin-left:6px; padding:1px 9px; border-radius:100px; background:#DB1111; color:#fff;
+            font:700 12px "Segoe UI", sans-serif; vertical-align:middle; white-space:nowrap; }
+          .rh-na.rh-ok { background:#28a745; }
+          .rh-na.rh-none { background:#5a5f69; }`;
+        document.head.appendChild(st);
+        const badge = document.createElement('span');
+        badge.className = 'rh-na';
+        tab.appendChild(badge);
+        const renderNa = () => {
+          // erledigte Patienten blendet das Spiel einzeln aus (der ganze Reiter ist meist ohnehin verborgen)
+          const boxes = [...list.querySelectorAll('[userpatientid]')].filter(b => b.style.display !== 'none');
+          const icons = boxes.map(b => b.querySelector('.na-icon')).filter(Boolean);
+          const missing = icons.filter(i => !i.classList.contains('text-success')).length;
+          const doctors = n => n === 1 ? '1 Notarzt' : `${n} Notärzte`;
+          const text = !icons.length ? 'Kein Notarzt nötig'
+            : !missing ? `✓ ${doctors(icons.length)} vor Ort`
+            : missing < icons.length ? `noch ${doctors(missing)} nötig` : `${doctors(missing)} nötig`;
+          badge.style.display = settings.naBadge && boxes.length ? '' : 'none';
+          badge.classList.toggle('rh-none', !icons.length);
+          badge.classList.toggle('rh-ok', !!icons.length && !missing);
+          if (badge.textContent !== text) badge.textContent = text;
+        };
+        // ohne "style": das Spiel animiert dort laufend den Behandlungsfortschritt
+        new MutationObserver(renderNa).observe(list, { subtree: true, childList: true, attributes: true, attributeFilter: ['class'] });
+        renderNa();
+      }
+    }
 
     // ---------- ETA bei den Fahrzeugen auf Anfahrt: eine schmale Zeile unter dem Funkrufnamen ----------
     {
