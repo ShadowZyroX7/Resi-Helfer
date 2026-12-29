@@ -1178,7 +1178,7 @@
   // =====================================================================
   // Symbol in der Kopfleiste öffnet das Kontrollzentrum
   // =====================================================================
-  const VERSION = '0.24.3';
+  const VERSION = '0.24.4';
   // Name und Erklärung je Einstellung – gleich auf der Modul-Seite und in den Einstellungen
   const FEATURES = {
     speedBar:        ['Einsatz-Tempo',            'Pause, 30 s, 1 min … direkt über der Einsatzliste umstellen'],
@@ -1272,6 +1272,11 @@
     #rh-cc .rh-upd-btn { cursor:pointer; border:3px solid #28a745; background:transparent; color:#28a745;
       border-radius:100px; font:700 12px Arial, sans-serif; padding:3px 12px; white-space:nowrap; }
     #rh-cc .rh-upd-btn:hover { background:#28a745; color:#fff; }
+    #rh-cc .rh-upd-new { background:#28a745; color:#fff; }
+    #rh-cc .rh-upd-check { border-color:#707070; color:#ced4da; }
+    #rh-cc .rh-upd-check:hover { border-color:#b1b1b1; background:transparent; }
+    #rh-cc .rh-upd-ok, #rh-cc .rh-upd-ok:hover { border-color:#28a745; color:#3ddc63; }
+    #rh-cc .rh-upd-error, #rh-cc .rh-upd-error:hover { border-color:#DB1111; color:#ff6b6b; }
   `;
   document.head.appendChild(menuCss);
 
@@ -1319,8 +1324,10 @@
   // =====================================================================
   const UPDATE_URL = 'https://raw.githubusercontent.com/ShadowZyroX7/Resi-Helfer/main/resi-helfer.user.js';
   const UPDATE_KEY = 'resiHelfer.update';
-  const UPDATE_EVERY = 30 * 60000; // höchstens alle 30 Minuten nachsehen
+  const UPDATE_EVERY = 10 * 60000; // so oft wird von selbst nachgesehen
   let latestVersion = null, updateChecked = 0;
+  let updateState = ''; // nach Klick auf "Auf Update prüfen": busy | ok | error
+  let updateStateTimer = null;
 
   const isNewer = (a, b) => { // ist Version a neuer als b?
     const pa = String(a).split('.').map(Number), pb = String(b).split('.').map(Number);
@@ -1332,30 +1339,48 @@
   };
   const updateAvailable = () => !!latestVersion && isNewer(latestVersion, VERSION);
 
-  async function checkForUpdate(force) {
-    const cached = JSON.parse(localStorage.getItem(UPDATE_KEY) || 'null');
-    if (!force && cached && Date.now() - cached.checked < UPDATE_EVERY) {
-      latestVersion = cached.latest; updateChecked = cached.checked;
-    } else {
-      try {
-        // bewusst OHNE Zeitstempel: GitHub hält die Datei bis zu 5 Minuten im Zwischenspeicher. Tampermonkey lädt beim
-        // Installieren denselben Link – mit Zeitstempel sähen wir eine neue Version, die sich noch gar nicht installieren lässt.
-        const text = await fetch(UPDATE_URL, { cache: 'no-store' })
-          .then(r => (r.ok ? r.text() : Promise.reject(new Error('HTTP ' + r.status))));
-        latestVersion = text.match(/@version\s+([\d.]+)/)?.[1] || null;
-        updateChecked = Date.now();
-        localStorage.setItem(UPDATE_KEY, JSON.stringify({ checked: updateChecked, latest: latestVersion }));
-      } catch (e) { console.warn('[ReSi-Helfer] Update-Prüfung fehlgeschlagen', e); }
+  // fragt immer GitHub; der gespeicherte Stand dient nur als Ersatz, wenn das nicht klappt
+  async function checkForUpdate() {
+    let ok = true;
+    try {
+      // bewusst OHNE Zeitstempel: GitHub hält die Datei bis zu 5 Minuten im Zwischenspeicher. Tampermonkey lädt beim
+      // Installieren denselben Link – mit Zeitstempel sähen wir eine neue Version, die sich noch gar nicht installieren lässt.
+      const text = await fetch(UPDATE_URL, { cache: 'no-store' })
+        .then(r => (r.ok ? r.text() : Promise.reject(new Error('HTTP ' + r.status))));
+      latestVersion = text.match(/@version\s+([\d.]+)/)?.[1] || null;
+      updateChecked = Date.now();
+      localStorage.setItem(UPDATE_KEY, JSON.stringify({ checked: updateChecked, latest: latestVersion }));
+    } catch (e) {
+      ok = false;
+      const cached = readJSON(UPDATE_KEY, null);
+      if (cached) { latestVersion = cached.latest; updateChecked = cached.checked; }
+      console.warn('[ReSi-Helfer] Update-Prüfung fehlgeschlagen', e);
     }
     navBtn.classList.toggle('rh-upd', updateAvailable());
     navBtn.title = updateAvailable() ? `ReSi-Helfer – Update auf v${latestVersion} verfügbar` : 'ReSi-Helfer';
     if (document.getElementById('rh-cc')) renderCenter();
+    return ok;
   }
   // Tampermonkey erkennt den .user.js-Link und zeigt seine Installationsseite
   const installUpdate = () => window.open(UPDATE_URL, '_blank', 'noopener');
 
+  // Knopf im Fensterkopf: sofort nachsehen und das Ergebnis kurz anzeigen
+  async function checkNow() {
+    if (updateState === 'busy') return;
+    clearTimeout(updateStateTimer);
+    updateState = 'busy';
+    renderCenter();
+    updateState = await checkForUpdate() ? 'ok' : 'error';
+    renderCenter();
+    updateStateTimer = setTimeout(() => { updateState = ''; renderCenter(); }, 5000);
+  }
+
+  // von selbst: beim Laden, in Abständen und wenn man nach einer Pause in den Tab zurückkommt
   checkForUpdate();
   setInterval(checkForUpdate, UPDATE_EVERY);
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && Date.now() - updateChecked > 5 * 60000) checkForUpdate();
+  });
 
   // Hotkeys an ein offenes Einsatzfenster weiterreichen, solange der Fokus noch in der Leitstelle liegt
   document.addEventListener('keydown', e => {
@@ -2461,7 +2486,10 @@ VU mit LKW (LKW frontal gegen LKW),6.200,6,,,,2,,,1,2,,,,,1,,,,,,,4
 
     cc.querySelector('.rh-cc-close').onclick = closeCenter;
     cc.querySelector('.rh-cc-size').onclick = () => { settings.ccWide = !settings.ccWide; saveSettings(); placeCenter(); };
-    cc.querySelector('.rh-cc-head').addEventListener('click', e => { if (e.target.closest('[data-update]')) installUpdate(); });
+    cc.querySelector('.rh-cc-head').addEventListener('click', e => {
+      if (e.target.closest('[data-update]')) installUpdate();
+      else if (e.target.closest('[data-check]')) checkNow();
+    });
     cc.querySelector('.rh-cc-side').addEventListener('click', e => {
       const p = e.target.closest('[data-page]')?.dataset.page;
       if (p) { ccPage = p; renderCenter(); }
@@ -2511,8 +2539,11 @@ VU mit LKW (LKW frontal gegen LKW),6.200,6,,,,2,,,1,2,,,,,1,,,,,,,4
   function renderCenter() {
     const cc = document.getElementById('rh-cc');
     if (!cc) return;
+    const UPDATE_TEXT = { busy: 'Prüfe …', ok: '✓ Aktuell', error: 'Prüfung fehlgeschlagen' };
     const updHtml = updateAvailable()
-      ? `<button class="rh-upd-btn" data-update title="Öffnet die Tampermonkey-Installation">↑ Update auf v${latestVersion}</button>` : '';
+      ? `<button type="button" class="rh-upd-btn rh-upd-new" data-update title="Öffnet die Tampermonkey-Installation – danach das Spiel neu laden">↑ Update auf v${latestVersion}</button>`
+      : `<button type="button" class="rh-upd-btn rh-upd-check${updateState ? ' rh-upd-' + updateState : ''}" data-check title="Installiert ist v${VERSION} – jetzt auf GitHub nachsehen">${
+          UPDATE_TEXT[updateState] || '⟳ Auf Update prüfen'}</button>`;
     const updBox = cc.querySelector('.rh-cc-updbox');
     if (updBox.innerHTML !== updHtml) updBox.innerHTML = updHtml;
     const [h2, p] = [cc.querySelector('.rh-cc-head h2'), cc.querySelector('.rh-cc-head p')];
@@ -2663,9 +2694,8 @@ VU mit LKW (LKW frontal gegen LKW),6.200,6,,,,2,,,1,2,,,,,1,,,,,,,4
         `)}
         ${sec('data', 'Daten & Updates', 'buildingNotes', `
           <div class="rh-cc-row"><div class="rh-cc-lbl"><b>Version ${VERSION}${updateAvailable() ? ` – <span style="color:#28a745">v${latestVersion} verfügbar</span>` : latestVersion ? ' – aktuell' : ''}</b>
-            <small>${updateChecked ? `Zuletzt geprüft um ${new Date(updateChecked).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })} · ` : ''}Tampermonkey installiert Updates auch selbst, meist einmal am Tag</small></div>
-            <div class="rh-cc-btns">${updateAvailable() ? '<button class="rh-upd-btn" data-update>Installieren</button>' : ''}
-              <button class="rh-btn" data-act="checkUpdate">Jetzt prüfen</button></div></div>
+            <small>${updateChecked ? `Zuletzt geprüft um ${new Date(updateChecked).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })} · ` : ''}Zum Prüfen: Knopf oben im Fenster</small></div>
+          </div>
           <div class="rh-cc-row"><div class="rh-cc-lbl"><b>Sichern &amp; wiederherstellen</b>
             <small>Einstellungen, Notizen, Realbau, gelernte Varianten, Auslastung und Kilometer als Datei speichern oder laden</small></div>
             <div class="rh-cc-btns"><button class="rh-btn" data-act="export">Exportieren</button>
@@ -3833,8 +3863,6 @@ VU mit LKW (LKW frontal gegen LKW),6.200,6,,,,2,,,1,2,,,,,1,,,,,,,4
       ccRecording = ccRecording === k ? null : k;
       return renderCenter();
     }
-    if (act === 'checkUpdate') { e.target.textContent = 'Prüfe …'; return checkForUpdate(true); }
-    if (e.target.closest('[data-update]')) return installUpdate();
     if (act === 'keysDefault') { settings.keys = Object.assign({}, DEFAULTS.keys); ccRecording = null; return afterChange(); }
     if (act === 'resetDay') { daily = { date: todayStr(), earned: 0, finished: 0 }; saveDaily(); renderHeaderStats(); return renderCenter(); }
     if (act === 'export') {
