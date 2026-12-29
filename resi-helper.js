@@ -1184,7 +1184,7 @@
   // =====================================================================
   // Symbol in der Kopfleiste öffnet das Kontrollzentrum
   // =====================================================================
-  const VERSION = '0.24.0';
+  const VERSION = '0.24.1';
   // Name und Erklärung je Einstellung – gleich auf der Modul-Seite und in den Einstellungen
   const FEATURES = {
     speedBar:        ['Einsatz-Tempo',            'Pause, 30 s, 1 min … direkt über der Einsatzliste umstellen'],
