@@ -16,7 +16,7 @@ Alle Funktionen lassen sich an- und ausschalten: auf der Seite **Module** (Zusam
 
 **Leitstelle**
 - **Einsatzstichwörter:** Vor jedem Einsatznamen steht ein Stichwort, abgeleitet aus Art und Größe des Einsatzes. Sind bei einem Brand oder einer Hilfeleistung Patienten dabei, kommt die Schreibweise für Personen in Gefahr (z. B. B2Y, F2Y, B2P). Stichwörter sind höchstens 4 Zeichen lang. Vorauswahl für Bayern, Hessen, Rheinland-Pfalz, Schleswig-Holstein, Thüringen oder allgemein (Einstellungen › Einsatzliste), jedes Stichwort ist änderbar. Die Zuordnung ist eine Schätzung, kein amtlicher Alarmierungsplan.
-- **Karten-Filter:** Über den Knopf oben rechts auf der Karte blendest du Einsätze, Fahrzeuge, Fahrtwege, Wachen, Schulen, Krankenhäuser oder Leitstellen aus.
+- **Karten-Filter:** Über den Knopf oben rechts auf der Karte blendest du Einsätze, Fahrzeuge, Fahrtwege, Wachen, Schulen, Krankenhäuser oder Leitstellen aus. „Karte zentrieren“ zoomt dann passend auf das, was sichtbar ist.
 - **Lehrgangs-Restzeiten:** Klappst du eine Schule auf, zeigt jeder laufende Lehrgang eine Kachel mit Name, Schülerzahl und laufender Restzeit (Maus darauf: wann er fertig ist).
 - **Fahrzeug-Statusleiste:** Zähler S1–S8 über den Wachen. Ein Klick filtert die Wachenliste nach diesem Status.
 - **Einsatz-Tempo:** Über der Einsatzliste, in einer Zeile mit der Sortierung, stellst du per Aufklapp-Knopf um, wie oft neue Einsätze kommen (Pause, 30 s, 1 min …). Die Stufen liest das Skript aus dem Spiel. Unter „Freigaben“ ist die Leiste ausgegraut.

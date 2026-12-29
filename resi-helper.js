@@ -1287,7 +1287,7 @@
   // =====================================================================
   // Symbol in der Kopfleiste öffnet das Kontrollzentrum
   // =====================================================================
-  const VERSION = '0.24.5';
+  const VERSION = '0.24.6';
   // Name und Erklärung je Einstellung – gleich auf der Modul-Seite und in den Einstellungen
   const FEATURES = {
     speedBar:        ['Einsatz-Tempo',            'Pause, 30 s, 1 min … direkt über der Einsatzliste umstellen'],
@@ -1479,6 +1479,36 @@
   }
   renderMapFilter();
   document.addEventListener('click', () => { if (mapFilterOpen) { mapFilterOpen = false; renderMapFilter(); } });
+
+  // "Karte zentrieren": auf das zoomen, was nach dem Filter sichtbar ist. Das Spiel rechnet nur in ganzen
+  // Zoomstufen (viel Rand) und merkt sich auch längst beendete Einsätze.
+  function centerPoints() {
+    const map = window.mymap, shown = m => m?._icon && getComputedStyle(m._icon).display !== 'none';
+    const points = [], vehiclePoints = [], otherPoints = [];
+    Object.values(map?._layers || {}).forEach(m => {
+      if (!m._latlng || !shown(m)) return;
+      const src = m.options.icon?.options.iconUrl || '', url = m.options.url || '';
+      if (src.includes('marker/missions/')) {
+        const live = window.ControlCenter?.missions?.[url.split('/')[1]];
+        if (live && String(live.isShared) !== 'true') points.push(m._latlng); // Freigaben anderer liegen oft weit weg
+      } else if (/marker\/departments\/\w+Department\./.test(src)) points.push(m._latlng);
+      else if (src.includes('marker/departments/')) otherPoints.push(m._latlng); // Schulen, Krankenhäuser, Leitstellen
+      else if (/vehicleGraphicFile|marker\/vehicles\//.test(src)) vehiclePoints.push(m._latlng);
+    });
+    return points.length ? points : vehiclePoints.length ? vehiclePoints : otherPoints;
+  }
+  document.addEventListener('click', e => {
+    if (!settings.mapFilter || !e.target.closest?.('#mapCenter')) return;
+    const map = window.mymap, points = centerPoints();
+    if (!map || !points.length) return; // nichts Sichtbares: das Spiel zentriert wie gewohnt
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    const snap = map.options.zoomSnap;
+    map.options.zoomSnap = 0.1;
+    // oben mehr Rand: die Symbole ragen über ihren Standort hinaus
+    map.fitBounds(window.L.latLngBounds(points), { paddingTopLeft: [16, 40], paddingBottomRight: [16, 8], maxZoom: 15, animate: false });
+    map.options.zoomSnap = snap;
+  }, true);
 
   // =====================================================================
   // Lehrgänge: Restzeit an den Schulen (die Daten stehen nur im Wachenfenster)
