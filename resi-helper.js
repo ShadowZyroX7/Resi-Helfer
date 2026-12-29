@@ -41,6 +41,8 @@
     missionSortDirShared: 'asc',
     shareThreshold: 5000,    // ab diesem Betrag lohnt sich eine Freigabe (0 = kein Hinweis)
     sharedMine: true,        // Freigaben: Symbol mit Anzahl eigener alarmierter Fahrzeuge
+    variantCheck: true,      // Kontrollzentrum: Varianten-Checker
+    canServe: true,          // Einsatzliste: reichen die freien Fahrzeuge für die Mindestanforderung?
     sharedEnough: 4,         // ab so vielen eigenen Fahrzeugen gilt eine Freigabe als versorgt
     headerStats: true,       // Statistik-Leiste in der Kopfzeile
     vehicleUtil: true,       // Fahrzeug-Auslastung erfassen (Statistik)
@@ -643,6 +645,62 @@
     info.innerHTML = `<span class="rh-mi-coin" title="${shared ? 'Verbandsvergütung' : 'Vergütung'}: ${min} bis ${max} Münzen">◉ ${coins} Münzen</span>`;
   }
 
+  let ownVehicleList = null;   // alle eigenen Fahrzeuge (für "Kann ich den bedienen?")
+  let serveCategories = null;  // Fahrzeugkategorien des Spiels
+  (async () => {
+    try {
+      serveCategories = typeof vehicleCategories !== 'undefined' ? vehicleCategories
+        : await fetch('/api/vehicleCategories').then(r => r.json());
+      decorateMissions();
+    } catch (e) { console.warn('[ReSi-Helfer] Fahrzeugkategorien nicht geladen', e); }
+  })();
+
+  // Was fehlt für die Mindestanforderung? Zählt freie Fahrzeuge (Status 1/2) und die schon zu diesem Einsatz geschickten
+  function missingFor(type, missionId) {
+    const expand = cat => {
+      const out = new Set(), todo = [cat];
+      while (todo.length) {
+        const c = todo.pop();
+        if (out.has(c)) continue;
+        out.add(c);
+        todo.push(...(serveCategories[c]?.roles || []));
+      }
+      return out;
+    };
+    const pool = ownVehicleList
+      .filter(v => String(v.userMissionID) === missionId || (!v.userMissionID && (v.fms === 1 || v.fms === 2)))
+      .map(v => Object.keys(serveCategories).filter(k => (serveCategories[k].ids || []).includes(v.vehicleID)));
+    const used = new Set(), missing = [];
+    Object.entries(type.neededVehicles || {})
+      .map(([cat, count]) => ({ cat, count, ok: expand(cat) }))
+      .sort((a, b) => a.ok.size - b.ok.size) // spezielle Anforderungen zuerst
+      .forEach(r => {
+        let open = r.count;
+        pool.forEach((cats, i) => {
+          if (open && !used.has(i) && cats.some(c => r.ok.has(c))) { used.add(i); open--; }
+        });
+        if (open) missing.push(`${open}× ${serveCategories[r.cat]?.name || r.cat}`);
+      });
+    return missing;
+  }
+
+  function renderServe(m) {
+    let chip = m.querySelector('.rh-serve');
+    const type = settings.canServe && serveCategories && ownVehicleList && missionTypeOf(m);
+    if (!type || !Object.keys(type.neededVehicles || {}).length) { chip?.remove(); return; }
+    const missing = missingFor(type, m.getAttribute('usermissionid'));
+    const key = missing.join(', ');
+    if (chip?.dataset.k === key) return;
+    if (!chip) {
+      chip = document.createElement('span');
+      m.querySelector('.mission-list-text')?.appendChild(chip);
+    }
+    chip.className = 'rh-serve' + (missing.length ? ' rh-serve-no' : '');
+    chip.dataset.k = key;
+    chip.title = missing.length ? `Für die Mindestanforderung fehlen frei: ${key}` : 'Freie Fahrzeuge reichen für die Mindestanforderung';
+    chip.textContent = missing.length ? '✗ Fahrzeuge fehlen' : '✓ bedienbar';
+  }
+
   function decorateMissions() {
     for (const c of missionContainers) {
       for (const m of c.querySelectorAll('.mission-list-mission')) {
@@ -654,6 +712,7 @@
         }
         renderMissionInfo(m);
         renderMine(m);
+        renderServe(m);
       }
     }
     tickCountdowns();
@@ -720,6 +779,9 @@
       background:#3c414b; color:#fff; font-size:10.5px; font-weight:700; line-height:16px; cursor:default; }
     .rh-mine svg { width:11px; height:11px; }
     .rh-mine.rh-enough { background:#28a745; }
+    .rh-serve { display:inline-block; margin:3px 4px 0 0; padding:0 7px; border-radius:20px; background:#28a745; color:#fff;
+      font-size:10.5px; font-weight:700; line-height:16px; cursor:default; }
+    .rh-serve.rh-serve-no { background:#a83232; }
   `;
   document.head.appendChild(sortCss);
 
@@ -768,12 +830,13 @@
   document.addEventListener('click', () => setTimeout(updateSortBar, 100), true);
 
   async function loadOwnVehicles() {
-    if (!settings.sharedMine && settings.missionSort === 'default' && settings.missionSortShared === 'default') return;
+    if (!settings.canServe && !settings.sharedMine && settings.missionSort === 'default' && settings.missionSortShared === 'default') return;
     try {
       const list = await fetch('/api/userVehicles').then(r => r.json());
       const map = new Map();
       list.forEach(v => { if (v.userMissionID) map.set(String(v.userMissionID), (map.get(String(v.userMissionID)) || 0) + 1); });
       ownByMission = map;
+      ownVehicleList = list;
       decorateMissions();
     } catch (e) { console.warn('[ReSi-Helfer] userVehicles fehlgeschlagen', e); }
   }
@@ -922,13 +985,15 @@
   // =====================================================================
   // Menü: Symbol in der Kopfleiste + Modulübersicht
   // =====================================================================
-  const VERSION = '0.18.0';
+  const VERSION = '0.20.0';
   const MODULES = [
     ['Leitstelle', [
       ['statusbar',     'Fahrzeug-Statusleiste', 'Zähler S1–S8 über den Wachen, Klick filtert'],
       ['countdown',     'Einsatz-Countdown',     'Restzeit neben laufenden Einsätzen'],
       ['missionInfo',   'Einsatzinfos',          'Vergütung in der Einsatzliste'],
       ['missionSortBar','Einsatzliste sortieren', 'Alarmierung, Restzeit, Vergütung oder Entfernung – mit Richtungspfeil'],
+      ['variantCheck',  'Varianten-Checker', 'Seite im Kontrollzentrum: große Varianten gegen deinen Fuhrpark prüfen'],
+      ['canServe',      'Kann ich den bedienen?', 'Zeigt, ob deine freien Fahrzeuge für die Mindestanforderung reichen'],
       ['sharedMine',    'Eigene Fahrzeuge bei Freigaben', 'Zeigt, wie viele deiner Fahrzeuge bei einer Freigabe sind'],
       ['buildingNotes', 'Wachen-Notizen',        'Eigene Notizen an jeder Wache'],
       ['headerStats',   'Tagesleiste',           'Einsätze, freie Fahrzeuge und Tagesverdienst oben'],
@@ -1570,6 +1635,8 @@
     missionBox:    '<path d="M10 6h10M10 12h10M10 18h10"/><path d="M3.5 6l1.5 1.5L7.5 5M3.5 12l1.5 1.5L7.5 11M3.5 18l1.5 1.5L7.5 17"/>',
     listBar:       '<path d="M3 5h18l-7 8v6l-4-2v-4z"/>',
     missionSortBar:'<path d="M7 4v16M3 16l4 4 4-4M17 20V4M13 8l4-4 4 4"/>',
+    variantCheck:  '<path d="M9 6h11M9 12h11M9 18h11M4 6h1M4 12h1M4 18h1"/>',
+    canServe:      '<path d="M4 12l5 5L20 6"/>',
     sharedMine:    '<path d="M3 16V8h11v8M14 11h4l3 3v2h-7"/><circle cx="7" cy="17" r="2"/><circle cx="17" cy="17" r="2"/><path d="M5 5h4"/>',
     tabCounters:   '<rect x="3" y="7" width="18" height="13" rx="2"/><path d="M3 11h18M9 7V4h6v3"/>',
     personnelMulti:'<rect x="3" y="4" width="6" height="6" rx="1"/><path d="M4.5 7l1 1 2-2"/><rect x="3" y="14" width="6" height="6" rx="1"/><path d="M4.5 17l1 1 2-2M12 7h9M12 17h9"/>',
@@ -1967,6 +2034,234 @@
     return true;
   }
 
+  // =====================================================================
+  // Varianten-Checker: welche großen Varianten schafft der Fuhrpark?
+  // Daten: "BRV Verdienst-Helfer" (Einsatz Checker) des Bayerischen ReSi Verbunds, Stand 22.01.2026,
+  // übernommen mit Einverständnis. Je Zeile: Name,Verdienst,Anzahlen in der Reihenfolge von BRV_COLS
+  // =====================================================================
+  const BRV_COLS = ['lf','tlf_ab_tank','dlk_tmf','tmf','elw1_kdow_mzf','elw1','elw2_ab_el','rw_rw-k_ab_rüst','rw_hlf_ab_rüst','sw_ab_schlauch',
+    'gw_a_ab_a_gw_as_ab_as','gw_dekon_ab_dekon','gw_g_ab_g','gw_öl_gw_g_ab_öl_ab_g','gw_mess_gw_as_ab_as','gw_h','h*lf_mtw','gw_tier_mtw','kran','fwk',
+    'lpol','bpol','pol_all','pol_dhufuekw'];
+  const BRV_DATA = `
+Feuer in Hotel (Vollbrand leerstehendes Hotel),92.500,28,5,6,1,12,4,1,1,,3,2,,,,2,,,,,1,4,,8
+Brennende Lagerhalle (droht überzugreifen),88.500,34,6,7,,14,4,1,1,,5,2,,,,2,,,,,,4,,10
+Waldbrand (15 ha),88.300,26,6,1,,8,2,1,1,,3,1,,,,1,,,,1,,4,,8
+Feuer in Werft (große Werfthalle),84.100,28,6,4,1,12,4,1,2,,4,1,1,1,,3,,,,,,4,,10
+Brand in Fabrikhalle (Kunststofffabrik),83.000,28,5,4,1,12,4,1,2,,5,2,1,1,,4,,,,,,4,,8
+Brand in Fabrikhalle (Metallverarbeitung),78.800,30,6,5,,13,4,1,,,4,2,2,2,,4,,,,,,4,,8
+Brand in Getreidetrockner (Trockner + Siloturm),73.900,22,5,4,1,9,2,1,,,2,1,,1,,2,,,,,,4
+Brand in Schreinerei (Vollbrand + Lagerhalle),69.300,22,5,4,,8,2,1,,,2,1,,,,2,,,,,,4
+Brand in Hochsilo,65.500,10,4,,,4,1,1,,,,1,,1,,1,,,,,,4
+Moorbrand (8 ha),64.600,20,6,,,8,2,1,,,3,,,,,,,,,,,6
+Brand in Sägewerk (groß),62.100,22,6,4,,8,2,1,1,,2,1,,,,2,,,,,,6
+Brennende Mühle (Ölmühle),55.300,24,8,4,,10,3,1,1,2,5,2,,,,2,,,,,,4,,8
+Brand in Fabrikhalle (Galvanikanlage),52.800,18,4,4,,8,2,1,,,2,1,1,2,,2,,,,,,4
+Brand in Gasflaschenlager,50.100,24,6,4,,8,2,1,1,,3,1,,,,2,,,,,,6
+Brennender Gefahrgut-LKW (Tanklaster BAB),46.600,18,5,,,6,2,1,2,,1,1,1,1,,2,,,,,,6
+Brand auf Schrottplatz (groß),45.600,20,4,4,1,8,2,1,,,2,1,,,,3,,,,,,8
+Brand auf Bauernhof (im Ortskern),45.600,32,4,2,,8,2,1,,,4,2,,,,,,,,,,8
+Feuer in Busdepot (Vollbrand),44.100,24,4,3,,9,3,1,,1,2,2,,,,2,,,,,,4
+Brand in Reifenlager (20.000 Reifen in Vollbrand),38.800,18,4,4,,8,2,1,,,2,1,,,,2,,,,,,4
+Brand in Schreinerei (Vollbrand),36.000,16,4,3,,6,2,1,1,,2,1,,,,1,,,,,,4
+Brennende Lagerhalle (groß),34.900,14,3,4,,6,1,1,,,2,1,1,1,,2,,,,,,6
+Brand auf Bauernhof (groß),34.400,18,3,3,,6,2,1,,,1,1,,,,1,,,1,,,6
+Tankwagen verliert Flüssigkeit (Salpetersäure),34.400,12,2,,,5,1,1,2,,1,2,1,2,,2,,,,,,4
+Brennender Gefahrgut-LKW (Gasflaschen BAB),32.800,18,8,,,6,2,1,1,2,1,1,,1,,1,,,,,,6
+Brand auf Burg (groß),32.300,17,3,3,,6,2,1,,,2,1,,,,,,,,,,4
+Brand in Rechenzentrum,32.100,17,6,4,,7,2,1,,,1,1,,,,,,,,,,4
+Brand in Spänebunker (Verpuffung),32.100,14,2,1,,5,1,1,1,,1,1,,,,,,,,,,4
+Brand in Rathaus (groß),31.300,18,3,4,,6,2,1,,,1,1,,,,1,,,,,,4
+Brand in Bäckerei (industrielle Großbäckerei),30.400,16,2,3,,6,2,1,2,,3,1,,,,1,,,,,,6
+Brand in Kieswerk (groß),30.100,18,5,4,,6,1,1,,,2,1,,,,1,,,,,,4
+Glasschmelzwannendurchbruch,29.100,14,5,,,6,2,1,1,,2,2
+Brand in Autowerkstatt (groß),28.800,16,3,3,,6,2,1,1,,2,1,,,,2,,,,,,4
+Feldbrand (20 ha),28.500,15,5,,,6,,1,,,4,,,,,,,,,,,6
+Tankstellenbrand (Vollbrand),28.500,14,4,4,,6,,1,1,,1,1,1,1,,1,,,,,,4
+Brand in Biogasanlage (groß),28.500,14,3,3,,5,1,1,1,,2,1,,,,1,,,,,,4
+Brand mehrer Fahrzeuge (LKW auf BAB),28.300,18,5,,,7,2,1,,,1,1,,,1,,,,,,,4,6
+Brand in Postzentrum (groß),28.100,12,2,3,,5,1,1,1,,1,1,,,,1,,,,,,6
+Feuer in Autohaus (groß),28.000,17,3,3,,6,1,1,,,,1,1,1,,1,,,,,,4
+Brand in Baumarkt (groß),27.700,12,2,3,,5,,1,,1,1,1,,,,1,,,,,,4
+Feuer in Schwimmbad (Vollbrand),27.200,12,2,3,,6,1,1,1,,2,1,1,1,,2,,,,,,6
+Brand in Möbelhaus (groß),27.000,14,2,4,,4,1,1,2,,1,2,,,,1,,,,,,6
+Brand in Brauerei,26.200,16,3,3,,6,,1,,,1,1,,1,,1,,,,,,4
+Brand in Teppichgeschäft (groß),25.200,12,3,3,,5,1,1,,,1,1,,1,,1,,,,,,4
+Gefahrgut-LKW verunglückt (Ameisensäure),25.200,12,,,,4,1,1,1,,,2,1,2,,2,,,,,,5
+Brennender Lokschuppen (groß),24.900,10,2,2,,4,1,1,,1,2,1,,,,1,,,,,,,2,4
+Brand in Pelletlager (groß),24.600,12,2,2,,4,,1,1,,1,1,,,,1,,,,,,2
+Waldbrand (6 ha),24.300,15,4,,,5,,1,1,,2,,,,,,,,,,,4
+Feuer in Messehalle (groß),24.200,12,,4,,5,,1,,,1,1,,,,1,,,,,,6
+Brand in Chemiewerk,24.000,16,3,2,,6,,1,,2,,1,1,1,,1,,,,,,4
+Brennender Güterzug (Autotransporter),23.900,14,5,,,5,,1,,,2,1,,,,1,,,,1,,,4
+Brennender LKW (Autotransporter),23.600,16,6,,,5,2,1,1,,,1,,,1,,,,,1,,4
+Feuer auf Campingplatz (groß),23.200,14,3,,,5,1,1,,,2,1,,,,,,,,,,4
+Brand in Fabrikhalle (Vollbrand),23.000,12,2,3,,5,,1,,1,1,1,,1,,1,,,,,,4
+Dachstuhlbrand (4x Reihenhaus),22.000,16,2,4,,6,2,1,,,1,1,,,,,,,,,,4
+Feuer in Museum (Vollbrand Gebäudeteil),21.900,14,2,3,,5,,1,,,1,1,,,,,,,,,,5
+Dachstuhlbrand (Einfamilienhaus mit Holzfasedämmung),21.500,12,1,3,,4,,1,,,,1,,,,,,,,,,2
+Brand in Kindergarten (groß),21.500,14,3,4,,5,1,1,,,,1,,,,1,,,,,,6
+Brennende Garagenreihe (groß),21.100,12,3,3,,4,1,1,,2,1,1,,,,1,,,,,,4
+Brand in Stahlwerk,21.000,20,5,2,,6,,1,1,,1,1,,,,1,,,,,,4
+entgleister Güterzug (ABC),20.800,8,2,,,4,1,1,1,,,1,1,1,,1,,,,,1,,2,4
+Brand in Konzerthalle (groß),20.400,12,,3,,5,1,1,,,1,1,,,,1,,,,,,4
+Brennender Güterzug (ABC),20.000,11,3,,,4,,1,,1,1,1,1,1,,1,,,,,,,3,6
+Feuer in Supermarkt (Vollbrand),19.300,12,3,2,,4,1,1,1,,1,1,,,,1,,,,,,4
+Brand in Getreidetrockner,19.000,8,2,2,,4,1,1,,1,1,1,,,,1,,,,,,2
+Feuer in Kloster,18.200,14,5,2,,4,1,1,,,,1,,,,,,,,,,4
+Brand in Spänebunker,18.100,8,1,1,,3,1,,,,,1,,,,,,,,,,2
+Gefahrgut-LKW verunglückt (liegt auf PKW),18.000,8,,,,3,1,,1,3,,1,1,1,,1,,,,,1,4
+Feuer in Vereinsheim (Golfplatz),18.000,12,2,2,,4,1,1,,,1,1,,,,,,,,,,2
+Feuer auf Mülldeponie (Müllbunker),17.500,9,3,2,,4,1,1,,,1,1,,,,,,,,,,2
+Brand in Holzspanplattenlager,17.000,10,3,3,,4,1,1,,,1,1,,,,,,,,,,4
+Feuer in Containerkomplex (20 Container),16.400,12,,3,,4,1,1,,,,1,,,,1,,,,,,4
+Feuer in Waschanlage (Vollbrand),16.300,12,3,3,,5,,1,,,1,1,,,,1,,,,,,3
+Brand in Reifenlager,16.300,10,2,2,,4,1,1,,1,1,1,,,,1,,,,,,2
+Gefahrgut-LKW verunglückt (Gasflaschen-LKW),15.900,10,2,,,4,1,1,1,,,,,1,,1,,,,,,4
+Brand in Parkhaus (Großbrand 2 Etagen),15.600,10,,3,,4,1,1,,,1,1,,,,1,,,,,,4
+Feuer in Druckerei (Vollbrand),14.700,14,3,,,4,1,1,,,1,1,,,,1,,,,,,4
+Brand in Sägewerk (mittel),14.600,10,2,2,,4,1,1,,,1,1,,,,,,,,,,4
+Brand auf Bauernhof (Scheune),14.600,12,3,3,,5,1,1,,,1,1,,,,,,,1,,,2
+Feuer in Universität (Chemie),13.700,9,1,2,,4,,1,,1,,1,1,1,,1,,,,,,5
+Brand in Zementwerk (groß) ,13.200,9,2,2,,4,1,1,,1,1,1,,,,1,,,,,,3
+Brand in Labor (groß),13.000,8,2,2,,4,,1,1,,,1,1,1,,1,,,,,,4
+Brand auf Bauernhof (Maschinenhalle),12.600,9,3,2,,4,1,1,,,1,1,,,,,,,,,,3
+Säureaustritt (Phosporsäuretank),12.400,8,,,,3,1,,1,,,1,1,1,,1,,,,,,4
+Brennende Baumaschine (Mobilkran auf BAB),12.200,9,3,,,3,1,,,1,1,,,,,,,,,,,4
+Brand in Kirche (Kirchenschiff + Turm),12.200,10,,3,1,4,1,1,,,,1,,,,,,,,,,4
+Brand in Kirche (Kirchenschiff),11.500,10,,2,,4,1,1,,,,1,,,,,,,,,,4
+VU mit LKW (von Brücke gestürzt),11.000,8,,1,,3,1,,1,3,,,,,1,,,,,,1,4
+Brennende Lagerhalle (mittel),10.500,8,2,2,,3,1,,,1,,1,,,,,,,,,,2
+Tankstellenbrand (LKW brennt in Tankstelle),10.400,8,2,2,,3,1,,,1,,1,,,,1,,,,,,3
+VU an Bahnübergang (LKW),10.200,5,,,,2,,,1,2,,,,,,,,,,,,2,2
+Vermisste Person (Quadfahrer im Wald),10.100,1,,,,1,,,,1,,,,,,,,4,,,,6,,,2
+Brennende Mühle (Getreidemühle),10.100,8,2,3,,3,1,,,,,1,,,,,,,,,,2
+Feuer in Werft (kleine Werfthalle),9.900,8,,2,,3,1,,,1,,1,,,,,,,,,,3
+VU mit LKW (3 LKW auf BAB),9.700,8,,,,3,1,,2,3,,,,,1,,,,,,,4
+Gefahrgutaustritt aus Kesselwagen (im Bhf.),9.600,7,,,,3,1,,1,,,1,1,1,,1,,,,,,,2
+Notlage an Seilbahn (groß),9.600,8,,4,,4,,,,2,,,,,,,2,,,,,5
+Tankwagen verliert Flüssigkeit (Xylol),9.400,6,,,,3,1,,1,,,1,1,1,,1,,,,,,4
+Chlorgasaustritt,9.400,6,,,,3,1,,,1,,1,1,1,,1,,,,,,2
+Feuer in Bahnhof (groß),9.100,6,1,2,,2,,,,1,,,,,,,,,,,,,4
+Feuer in Schule (Chemiesaal),9.000,7,,1,,3,1,,,1,,1,1,1,,1,,,,,,2
+Brennender Gefahrgut-LKW (klein),9.000,6,,,,3,1,,,1,,1,1,,,1,,,,,,1
+Brand mehrerer Fahrzeuge (LKW),8.800,7,2,1,,3,,,,,1,,,,,,,,,,,2
+Brennende Garage (Übergreifen auf Holzhaus),8.800,8,1,2,,3,1,,,,,1,,,,,,,,,,3
+Brand in Einfamilienhaus,8.700,9,,2,,3,1,,,,,1,,,,,,,,,,3
+Brand in Rathaus (Dachstuhl),8.600,9,,2,,3,1,,,,,1,,,,,,,,,,4
+Flüssigkeitsaustritt aus LKW (groß),8.500,6,1,,,3,,,1,,,1,1,1,,1,,,,,,2
+Vermisste Person (Radfahrer im Wald),8.400,1,,,,1,,,,,,,,,,,,4,,,,6,,,2
+Brand in Baumarkt (mittel),8.300,7,1,2,,3,,,,,,1,,,,,,,,,,4
+Kellerbrand (Mehrfamilienhaus),8.200,8,,2,,3,1,,,,,1,,,,,,,,,,3
+Brand in Biogasanlage (klein),8.100,6,1,1,,3,,,,,1,,,,,1,,,,,,2
+Feuer in Hotel (Zimmer im 8. OG),8.000,9,,2,,3,1,,,,,1,,,,,,,,,,4
+Balkonbrand (Hochhaus),8.000,9,,2,,3,1,,,,,1,,,,,,,,,,4
+Brand in Pelletlager (mittel),8.000,6,2,,,2,,,,,,,,,,,,,,,,1
+Gefahrgut-LKW verunglückt (klein mit FwK),7.900,6,,,,3,1,,1,,,1,1,1,,1,,,,,1,4
+Vermisste Person (Demente Person im Wald),7.800,,,,,1,,,,,,,,,,,,4,,,,6,,,2
+Feuer in Busdepot (8 Busse im Freien),7.800,8,2,1,,3,1,,,,,,,,,,,,,,,3
+Feuer in Museum (Ausstellungsraum in Vollbrand),7.800,7,,2,,3,,,,,,1,,,,,,,,,,4
+Ammoniakaustritt (Industrie/Eishalle),7.700,6,,,,3,1,,1,,,1,1,1,,1,,,,,,4
+Gasaustritt (Nitrosegase Bauernhof),7.700,6,,,,3,,,,1,,1,1,1,,1,,,,,,2
+Unfall mit Zyankali,7.200,5,,,,2,,,,,,1,1,1,,1,,,,,,2
+umgestürzte Baumaschine (Baukran),7.200,6,,,,2,,,1,2,,,,,1,,,,,,,4
+VU mit LKW (LKW auf PKW),7.200,5,,,,2,,,1,2,,,,,,,,,,,1,3
+Wohnungsbrand (Hochhaus),7.100,7,,2,,3,1,,,,,1,,,,,,,,,,4
+VU mit Landmaschine (ABC),7.100,5,,,,2,,,1,2,,1,1,1,,1,,,,,,2
+umgestürzte Baumaschine (Betonpumpe),7.000,6,,,,3,,,1,2,,,,,1,,1,,,,,2
+Brand in Turnhalle (groß),6.800,8,,2,,3,1,,,,,1,,,,,,,,,,2
+Feuer auf Mülldeponie (Verwerterhalle),6.700,6,1,2,,2,,,,,,,,,,,,,,,,2
+Feuer in Schwimmbad (Sauna),6.400,8,,2,,3,1,,,,,1,,,,,,,,,,4
+VU mit LKW (LKW frontal gegen LKW),6.200,6,,,,2,,,1,2,,,,,1,,,,,,,4
+`.trim().split('\n').map(line => {
+    const [name, coins, ...n] = line.split(',');
+    return { name: name.trim(), coins: +coins.replace('.', ''), need: BRV_COLS.map((c, i) => [c, +n[i] || 0]).filter(x => x[1]) };
+  });
+
+  // Größtmögliche Zuordnung Fahrzeuge -> Anforderungen (jedes Fahrzeug zählt nur einmal).
+  // Abrollbehälter zählen nur so weit, wie Wechsellader vorhanden sind.
+  function variantMissing(need, counts, cats) {
+    const roleSet = key => {
+      const out = new Set(), todo = [key];
+      while (todo.length) { const c = todo.pop(); if (!out.has(c)) { out.add(c); todo.push(...(cats[c]?.roles || [])); } }
+      return out;
+    };
+    const idsOf = key => new Set([...roleSet(key)].flatMap(k => cats[k]?.ids || []));
+    const abIds = idsOf('abs');
+    const carriers = [...idsOf('wlf_fw')].reduce((s, id) => s + (counts[id] || 0), 0);
+    const cap = {}; // Restkapazitäten: cap[von][nach]
+    const edge = (a, b, c) => { (cap[a] ||= {})[b] = c; (cap[b] ||= {})[a] ||= 0; };
+    edge('S', 'AB', carriers);
+    for (const [id, n] of Object.entries(counts)) edge(abIds.has(+id) ? 'AB' : 'S', 'v' + id, n);
+    need.forEach(([cat, n], i) => {
+      edge('r' + i, 'T', n);
+      for (const id of idsOf(cat)) if (counts[id]) edge('v' + id, 'r' + i, n);
+    });
+    for (;;) { // erweiternde Wege suchen
+      const prev = { S: null }, queue = ['S'];
+      while (queue.length && !('T' in prev)) {
+        const a = queue.shift();
+        for (const b in cap[a] || {}) if (cap[a][b] > 0 && !(b in prev)) { prev[b] = a; queue.push(b); }
+      }
+      if (!('T' in prev)) break;
+      let f = Infinity;
+      for (let b = 'T'; prev[b]; b = prev[b]) f = Math.min(f, cap[prev[b]][b]);
+      for (let b = 'T'; prev[b]; b = prev[b]) { cap[prev[b]][b] -= f; cap[b][prev[b]] += f; }
+    }
+    return need.map(([cat], i) => [cat, cap['r' + i].T]).filter(x => x[1] > 0);
+  }
+
+  let vcData = null, vcLoading = null, vcError = '', vcFilter = 'all';
+  function loadVariantData() {
+    if (vcLoading) return;
+    vcError = '';
+    vcLoading = Promise.all([
+      fetch('/api/userVehicles').then(r => r.json()),
+      typeof vehicleCategories !== 'undefined' ? vehicleCategories : fetch('/api/vehicleCategories').then(r => r.json()),
+    ]).then(([list, cats]) => {
+      const counts = {};
+      list.forEach(v => { counts[v.vehicleID] = (counts[v.vehicleID] || 0) + 1; });
+      vcData = { counts, cats };
+    }).catch(e => { vcError = 'Der Fuhrpark konnte nicht geladen werden.'; console.warn('[ReSi-Helfer]', e); })
+      .finally(() => { vcLoading = null; if (ccPage === 'variants' && document.getElementById('rh-cc')) renderCenter(); });
+  }
+
+  function variantPageHtml() {
+    if (!vcData) return `<div class="rh-st-loading">${vcError || 'Lade Fuhrpark …'}</div>`;
+    const { counts, cats } = vcData;
+    const label = c => cats[c]?.readableShortName || c;
+    const inventory = Object.entries(cats)
+      .map(([, c]) => [c.readableShortName, (c.ids || []).reduce((s, id) => s + (counts[id] || 0), 0)])
+      .filter(x => x[1]).map(([n, v]) => `<span class="rh-vc-veh">${n} <b>${v}</b></span>`).join('');
+    const rows = BRV_DATA.map(v => ({ ...v, missing: variantMissing(v.need, counts, cats) }));
+    const done = rows.filter(r => !r.missing.length).length;
+    const shown = rows.filter(r => vcFilter === 'all' || (vcFilter === 'ok') === !r.missing.length);
+    return `
+      <div class="rh-cc-tools">
+        ${[['all', `Alle (${rows.length})`], ['ok', `Machbar (${done})`], ['no', `Fehlt noch (${rows.length - done})`]]
+          .map(([k, l]) => `<span class="rh-cc-chip${vcFilter === k ? ' rh-act' : ''}" data-vf="${k}">${l}</span>`).join('')}
+        <button class="rh-btn" data-vreload>Fuhrpark neu laden</button>
+      </div>
+      <div class="rh-vc-inv">${inventory}</div>
+      <p class="rh-vc-note">RTW und NEF werden nicht geprüft (empfohlen: je 5). Daten: BRV Verdienst-Helfer, Stand 22.01.2026.</p>
+      ${shown.map(r => `
+        <div class="rh-vc-row ${r.missing.length ? 'rh-vc-no' : 'rh-vc-ok'}">
+          <b>${r.coins.toLocaleString('de-DE')}</b>
+          <div><span>${r.name}</span><small>${r.missing.length ? 'Fehlt: ' + r.missing.map(([c, n]) => `${n}× ${label(c)}`).join(', ') : '✓ machbar'}</small></div>
+        </div>`).join('')}`;
+  }
+
+  const variantCss = document.createElement('style');
+  variantCss.textContent = `
+    .rh-vc-inv { display:flex; flex-wrap:wrap; gap:4px; margin:8px 0; }
+    .rh-vc-veh { background:#3c414b; color:#dee2e6; border-radius:20px; padding:1px 9px; font-size:11px; }
+    .rh-vc-note { color:#b1b1b1; font-size:11px; }
+    .rh-vc-row { display:flex; gap:10px; padding:6px 10px; margin-bottom:4px; border-radius:8px; border-left:4px solid #28a745; background:rgba(255,255,255,.04); color:#dee2e6; }
+    .rh-vc-row.rh-vc-no { border-left-color:#a83232; }
+    .rh-vc-row > b { min-width:60px; text-align:right; color:#ffd43b; }
+    .rh-vc-row small { display:block; color:#adb5bd; }
+  `;
+  document.head.appendChild(variantCss);
+
   let ccPage = 'modules', ccQuery = '', ccFilter = 'all', ccRecording = null;
 
   function closeCenter() { document.getElementById('rh-cc')?.remove(); }
@@ -1983,6 +2278,7 @@
           <div class="rh-cc-nav" data-page="modules">${GRID_ICON}<span>Module</span><span class="rh-cc-count"></span></div>
           <div class="rh-cc-nav" data-page="stats">${STATS_ICON}<span>Statistik</span></div>
           <div class="rh-cc-nav" data-page="fleet">${FLEET_ICON}<span>Fuhrpark</span></div>
+          <div class="rh-cc-nav" data-page="variants">${STATS_ICON}<span>Varianten</span></div>
           <div class="rh-cc-nav" data-page="realbau">${REALBAU_ICON}<span>Realbau</span></div>
           <div class="rh-cc-nav" data-page="settings">${SETTINGS_ICON}<span>Einstellungen</span></div>
           <div class="rh-cc-sidefoot"><div class="rh-cc-updbox"></div><div class="rh-cc-active"></div><div class="rh-cc-meter"><i></i></div>Version ${VERSION}</div>
@@ -2023,7 +2319,16 @@
     const body = cc.querySelector('.rh-cc-body');
     const scroll = body.scrollTop;
 
-    if (ccPage === 'modules') {
+    const variantNav = cc.querySelector('[data-page="variants"]');
+    variantNav.style.display = settings.variantCheck ? '' : 'none';
+    if (ccPage === 'variants' && !settings.variantCheck) ccPage = 'modules';
+
+    if (ccPage === 'variants') {
+      h2.textContent = 'Varianten-Checker';
+      p.textContent = 'Welche großen Einsatzvarianten schafft dein Fuhrpark – und was fehlt noch?';
+      if (!vcData && !vcError) loadVariantData();
+      body.innerHTML = variantPageHtml();
+    } else if (ccPage === 'modules') {
       h2.textContent = 'Module';
       p.textContent = 'Schalte einzelne Funktionen an oder aus – Änderungen gelten sofort.';
       // Suchfeld nur einmal aufbauen, damit der Fokus beim Tippen bleibt
@@ -2127,7 +2432,7 @@
             <div class="rh-cc-btns">${updateAvailable() ? '<button class="rh-upd-btn" data-update>Installieren</button>' : ''}
               <button class="rh-btn" data-act="checkUpdate">Jetzt prüfen</button></div></div>
           <div class="rh-cc-row"><div class="rh-cc-lbl"><b>Sichern &amp; wiederherstellen</b>
-            <small>Einstellungen und Wachen-Notizen als Datei speichern oder laden</small></div>
+            <small>Einstellungen, Notizen, Realbau, gelernte Varianten, Auslastung und Kilometer als Datei speichern oder laden</small></div>
             <div class="rh-cc-btns"><button class="rh-btn" data-act="export">Exportieren</button>
               <button class="rh-btn" data-act="import">Importieren</button></div></div>
           <div class="rh-cc-row"><div class="rh-cc-lbl"><b>Alles zurücksetzen</b><small>Löscht alle Einstellungen, Notizen und den Tageszähler</small></div>
@@ -2746,6 +3051,9 @@
 
   async function onCenterClick(e) {
     if (ccPage === 'fleet' && onFleetClick(e)) return;
+    const vf = e.target.closest('[data-vf]');
+    if (vf) { vcFilter = vf.dataset.vf; return renderCenter(); }
+    if (e.target.closest('[data-vreload]')) { vcData = null; vcError = ''; return renderCenter(); }
     const numBtn = e.target.closest('[data-num]');
     if (numBtn) {
       const input = numBtn.parentElement.querySelector('input[type="number"]');
@@ -2778,7 +3086,8 @@
     if (act === 'keysDefault') { settings.keys = Object.assign({}, DEFAULTS.keys); ccRecording = null; return afterChange(); }
     if (act === 'resetDay') { daily = { date: todayStr(), earned: 0, finished: 0 }; saveDaily(); renderHeaderStats(); return renderCenter(); }
     if (act === 'export') {
-      const data = { app: 'resi-helfer', version: VERSION, settings, notes, realbau, realbauNames: rbNames, realbauOrder: rbOrder, realbauPlanned: rbPlanned, exported: new Date().toISOString() };
+      const data = { app: 'resi-helfer', version: VERSION, settings, notes, realbau, realbauNames: rbNames, realbauOrder: rbOrder, realbauPlanned: rbPlanned,
+        variants: readJSON(VAR_KEY, {}), util: readJSON(UTIL_KEY, {}), km: readJSON(KM_KEY, {}), exported: new Date().toISOString() };
       const a = document.createElement('a');
       a.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
       a.download = `resi-helfer-sicherung-${todayStr()}.json`;
@@ -2800,6 +3109,10 @@
           if (data.realbauNames) localStorage.setItem(RBN_KEY, JSON.stringify(data.realbauNames));
           if (data.realbauOrder) localStorage.setItem(RBO_KEY, JSON.stringify(data.realbauOrder));
           if (data.realbauPlanned) localStorage.setItem(RBP_KEY, JSON.stringify(data.realbauPlanned));
+          // ältere Sicherungen enthalten diese Teile nicht – dann bleibt der jetzige Stand
+          if (data.variants) localStorage.setItem(VAR_KEY, JSON.stringify(data.variants));
+          if (data.util) localStorage.setItem(UTIL_KEY, JSON.stringify(data.util));
+          if (data.km) localStorage.setItem(KM_KEY, JSON.stringify(data.km));
           location.reload();
         } catch (err) { alert('Import fehlgeschlagen: ' + err.message); }
       };
@@ -2808,7 +3121,7 @@
     }
     if (act === 'reset') {
       if (!confirm('Alle ReSi-Helfer-Einstellungen, Wachen-Notizen und den Tageszähler löschen?')) return;
-      [SETTINGS_KEY, NOTES_KEY, DAILY_KEY, TX_KEY, RB_KEY, RBN_KEY, RBO_KEY, RBP_KEY, UTIL_KEY, SLOT_KEY, FU_KEY, KM_KEY].forEach(k => localStorage.removeItem(k));
+      [SETTINGS_KEY, NOTES_KEY, DAILY_KEY, TX_KEY, RB_KEY, RBN_KEY, RBO_KEY, RBP_KEY, UTIL_KEY, SLOT_KEY, FU_KEY, KM_KEY, VAR_KEY, VARP_KEY].forEach(k => localStorage.removeItem(k));
       location.reload();
       return;
     }
