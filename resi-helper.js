@@ -22,6 +22,13 @@
   const SETTINGS_KEY = 'resiHelfer.settings';
   const DEFAULTS = {
     statusbar: true,
+    mapFilter: true,         // Filter-Knopf auf der Karte
+    mapHidden: [],           // auf der Karte ausgeblendet (siehe MAP_LAYERS)
+    schoolTimes: true,       // Restzeit der Lehrgänge an den Schulen
+    stichwort: true,         // Einsatzstichwort vor dem Einsatznamen
+    stwLand: 'BY',           // Vorauswahl nach Bundesland (siehe STW_PRESETS)
+    stwCodes: {},            // eigene Texte je Land: { BY: { b1: '…' } }
+    stwTypes: {},            // eigenes Stichwort für einzelne Einsatztypen: { typId: '…' }
     sounds: true,            // Hauptschalter für alle Töne
     s5Sound: true,
     callSound: true,
@@ -285,6 +292,107 @@
     if (el.firstChild?.nodeType !== Node.TEXT_NODE) el.textContent = text;
     else if (el.firstChild.data !== text) el.firstChild.data = text;
   };
+  // =====================================================================
+  // Einsatzstichwörter: Art und Größe aus dem Einsatztyp, Schreibweise je Bundesland
+  // =====================================================================
+  const STW_KINDS = [ // [Schlüssel, Bedeutung, Farbgruppe]
+    ['b1', 'Kleinbrand', 'fire'], ['b2', 'Mittlerer Brand', 'fire'], ['b3', 'Großer Brand', 'fire'], ['b4', 'Sehr großer Brand', 'fire'],
+    ['t1', 'Kleine Hilfeleistung', 'tech'], ['t2', 'Mittlere Hilfeleistung', 'tech'], ['t3', 'Große Hilfeleistung', 'tech'],
+    ['gas', 'Gasgeruch / Gasaustritt', 'haz'], ['abc', 'Gefahrstoffe', 'haz'],
+    ['rd1', 'Rettungsdienst', 'med'], ['rd2', 'Rettungsdienst mit Notarzt', 'med'], ['pol', 'Polizei', 'pol'],
+    // mit Personen in Gefahr (Brand: eingeschlossen, Hilfeleistung: eingeklemmt)
+    ['b1y', 'Kleinbrand, Person in Gefahr', 'fire'], ['b2y', 'Mittlerer Brand, Person in Gefahr', 'fire'],
+    ['b3y', 'Großer Brand, Person in Gefahr', 'fire'], ['b4y', 'Sehr großer Brand, Person in Gefahr', 'fire'],
+    ['t1y', 'Kleine Hilfeleistung, Person in Gefahr', 'tech'], ['t2y', 'Mittlere Hilfeleistung, Person in Gefahr', 'tech'],
+    ['t3y', 'Große Hilfeleistung, Person in Gefahr', 'tech'],
+  ];
+  // Reihenfolge wie STW_KINDS. Feuerwehr/Rettungsdienst nach den Katalogen der Länder; Polizei kennt keiner davon
+  const stwList = codes => Object.fromEntries(STW_KINDS.map(([k], i) => [k, codes.split('|')[i]]));
+  const STW_PRESETS = {
+    BY: { name: 'Bayern (ABek, gekürzt)', codes: stwList('B1|B2|B3|B4|THL1|THL2|THL3|ABC1|ABC2|RD1|RD2|POL'
+      + '|B2P|B2P|B3P|B4|THLP|THLP|THLP') },
+    HE: { name: 'Hessen (Erlass 2024, gekürzt)', codes: stwList('F1|F2|F3|F4|H1|H2|HK1|GAS1|GEF1|R1|R2|POL'
+      + '|F2Y|F2Y|F3Y|F4|H1Y|HK1Y|HK2Y') },
+    RP: { name: 'Rheinland-Pfalz (Stand 2014)', codes: stwList('B1|B2|B3|B4|H1|H2|H3|G2|G3|RD1|RD2|POL'
+      + '|B3|B3|B3|B4|H2|H2|H3') },
+    SH: { name: 'Schleswig-Holstein (gekürzt)', codes: stwList('FEUK|FEU|FEU2|FEU3|THK|TH|TH2|GAS|THX|NOTF|NFNA|POL'
+      + '|FEUY|FEUY|F2Y|F3Y|THY|THY|TH2Y') },
+    TH: { name: 'Thüringen (ohne amtliche Liste)', codes: stwList('B1|B2|B3|B4|H1|H2|H3|G1|G2|RD1|RD2|POL'
+      + '|B2Y|B2Y|B3Y|B4Y|H1Y|H2Y|H3Y') },
+    XX: { name: 'Allgemein (andere Bundesländer)', codes: stwList('B1|B2|B3|B4|TH1|TH2|TH3|GAS|ABC|RD1|RD2|POL'
+      + '|B2Y|B2Y|B3Y|B4Y|TH1Y|TH2Y|TH3Y') },
+  };
+  const stwPreset = () => STW_PRESETS[settings.stwLand] || STW_PRESETS.BY;
+  const STW_MAX = 4; // Zeichen, damit der Einsatzname Platz behält
+  const stwCode = kind => settings.stwCodes?.[settings.stwLand]?.[kind] ?? stwPreset().codes[kind];
+
+  const STW_FIRE = /brand|brennend|feuer(?!wehr)|rauch aus|glasschmelz/i;
+  const STW_DOCTOR = /schlaganfall|bewusstlos|bewusstlosigkeit|brustschmerz|atemnot|herz|geburt|krampf|amputation|pfählung|sepsis|trauma|allerg|sturz aus höhe|vergiftung|intox|gefäß|verschüttet|eingeklemmte person|stromunfall|badeunfall|schwerer verkehrsunfall/i;
+  // Das Spiel nennt je Einsatzart die Patientenzahl: sicher vorhandene Patienten = Personen in Gefahr
+  function stwKind(type) {
+    const kind = stwBase(type);
+    return /^[bt]\d$/.test(kind) && type.patients?.min > 0 ? kind + 'y' : kind;
+  }
+  function stwBase(type) {
+    const name = type.name || '', need = type.neededVehicles || {}, keys = Object.keys(need);
+    const police = k => /^(lpol|bpol|pol_all)$/.test(k);
+    const total = keys.filter(k => !police(k)).reduce((n, k) => n + (+need[k] || 0), 0);
+    if (!STW_FIRE.test(name)) {
+      if (/gasgeruch|gasaustritt|kohlenstoffmonoxid/i.test(name)) return 'gas';
+      if (/gefahrgut|gefahrstoff|chlorgas|ammoniak|säureaustritt|zyankali|reinigungsmittel/i.test(name)) return 'abc';
+    }
+    if (STW_FIRE.test(name)) {
+      // Größe: benötigte Fahrzeuge oder höchste Vergütung – was mehr hergibt
+      const pay = type.maxCredits || type.credits || 0;
+      if (/seniorenheim|krankenhaus|kindergarten|schule|universität|hochhaus|hotel/i.test(name)) return 'b4'; // viele Menschen in Gefahr
+      return 'b' + Math.max(total <= 1 ? 1 : total <= 3 ? 2 : total <= 7 ? 3 : 4, pay <= 1800 ? 1 : pay <= 3500 ? 2 : pay <= 8000 ? 3 : 4);
+    }
+    if (keys.length && !total) return 'pol';
+    if (type.icon === 'medical' || (!keys.length && type.patients)) return STW_DOCTOR.test(name) || type.patients?.naChance >= 50 ? 'rd2' : 'rd1';
+    return total <= 1 ? 't1' : total <= 3 ? 't2' : 't3';
+  }
+  // Stichwort vor einen Namen setzen bzw. wieder entfernen; Klick darauf ändert es für diesen Einsatztyp
+  function renderStichwort(target, type) {
+    if (!target) return;
+    let tag = target.querySelector(':scope > .rh-stw');
+    if (!settings.stichwort || !type) { tag?.remove(); return; }
+    const kind = stwKind(type), own = settings.stwTypes?.[type.id];
+    const code = String(own ?? stwCode(kind) ?? '').slice(0, STW_MAX);
+    if (!code) { tag?.remove(); return; }
+    if (!tag) {
+      tag = document.createElement('span');
+      target.prepend(tag);
+    }
+    const cls = 'rh-stw rh-stw-' + STW_KINDS.find(k => k[0] === kind)[2];
+    if (tag.className !== cls) tag.className = cls;
+    tag.dataset.type = type.id;
+    tag.title = `${STW_KINDS.find(k => k[0] === kind)[1]} – anklicken, um das Stichwort für „${type.name.trim()}“ zu ändern`;
+    setText(tag, code);
+  }
+  const stwCss = document.createElement('style');
+  stwCss.textContent = `
+    .rh-stw { display:inline-block; margin-right:6px; padding:0 6px; border-radius:4px; font-size:.78em; font-weight:700; line-height:1.55;
+      vertical-align:.08em; white-space:nowrap; cursor:pointer; color:#fff; background:#636e72; box-shadow:0 0 0 1px rgba(255,255,255,.25); }
+    .rh-stw-fire { background:#c4121a; } .rh-stw-tech { background:#1667c7; } .rh-stw-haz { background:#FFB300; color:#21242b; }
+    .rh-stw-med { background:#fff; color:#c4121a; } .rh-stw-pol { background:#22306b; }`;
+  document.head.appendChild(stwCss);
+  let stwRefresh = () => {}; // setzt die jeweilige Ansicht
+  // Capture: der Klick darf nicht zusätzlich den Einsatz öffnen
+  document.addEventListener('click', e => {
+    const tag = e.target.closest?.('.rh-stw');
+    if (!tag) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    const id = tag.dataset.type;
+    const value = prompt(`Stichwort für diesen Einsatztyp (max. ${STW_MAX} Zeichen, leer = wieder automatisch):`, tag.textContent);
+    if (value === null) return;
+    settings.stwTypes = { ...settings.stwTypes };
+    if (value.trim()) settings.stwTypes[id] = value.trim().slice(0, STW_MAX);
+    else delete settings.stwTypes[id];
+    saveSettings();
+    stwRefresh();
+  }, true);
+
   // Luftlinie in km zwischen zwei Punkten { lat, lng }
   function airKm(a, b) {
     const r = x => x * Math.PI / 180;
@@ -646,6 +754,7 @@
   function decorateMissions() {
     for (const c of missionContainers) {
       for (const m of c.querySelectorAll('.mission-list-mission')) {
+        renderStichwort(m.querySelector('.mission-list-name'), missionTypeOf(m));
         const nameEl = m.querySelector('.mission-list-name');
         if (nameEl && !nameEl.querySelector('.rh-cd')) {
           const cd = document.createElement('span');
@@ -1178,7 +1287,7 @@
   // =====================================================================
   // Symbol in der Kopfleiste öffnet das Kontrollzentrum
   // =====================================================================
-  const VERSION = '0.24.4';
+  const VERSION = '0.24.5';
   // Name und Erklärung je Einstellung – gleich auf der Modul-Seite und in den Einstellungen
   const FEATURES = {
     speedBar:        ['Einsatz-Tempo',            'Pause, 30 s, 1 min … direkt über der Einsatzliste umstellen'],
@@ -1186,6 +1295,7 @@
     missionInfo:     ['Vergütung in der Liste',   'Mögliche Münzen an jedem Einsatz'],
     countdown:       ['Restzeit-Countdown',       'Restzeit neben laufenden Einsätzen'],
     sharedMine:      ['Mein Anteil an Freigaben', 'Wie viele deiner Fahrzeuge bei einer Freigabe sind'],
+    stichwort:       ['Einsatzstichwörter',       'Setzt ein Stichwort wie B3 oder THL 1 vor jeden Einsatznamen'],
     shareTip:        ['Freigaben-Empfehlung',     'Markiert die Freigaben mit dem besten Verdienst für die Fahrzeit'],
     naBadge:         ['Notarzt-Anzeige',          'Wie viele Notärzte die Patienten vor Ort brauchen'],
     tabCounters:     ['Zähler an den Reitern',    'Neue und gesamte Einsätze bei „Einsätze“ und „Freigaben“'],
@@ -1194,6 +1304,8 @@
     followup:        ['Weiteralarmierung',        'Gebundene Fahrzeuge vormerken – sie fahren nach Status 1/2 weiter'],
     hotkeys:         ['Tastenkürzel',             'Eigene Tasten zum Alarmieren, Freigeben und Anlegen'],
     missionNewFocus: ['Stichwort sofort tippen',  'Beim Einsatz anlegen steht der Cursor schon im Einsatzstichwort'],
+    mapFilter:       ['Karten-Filter',            'Fahrzeuge, Wege, Wachen oder Einsätze auf der Karte ausblenden'],
+    schoolTimes:     ['Lehrgangs-Restzeiten',     'Laufende Lehrgänge mit Restzeit direkt an der Schule'],
     statusbar:       ['Statusleiste S1–S8',       'Zähler über den Wachen, ein Klick filtert'],
     eta:             ['Ankunftszeiten',           'Restfahrzeit fahrender Fahrzeuge in Wachenliste und Einsatz'],
     personnel:       ['Personal an der Wache',    'Vorhandenes und benötigtes Personal in der Wachenliste'],
@@ -1222,6 +1334,7 @@
     ['list',     ['missionInfo', 'countdown'], 'Vergütung & Restzeit', 'Münzen und Countdown direkt an jedem Einsatz', 'list'],
     ['list',     ['sharedMine'], null, null, 'list'],
     ['list',     ['shareTip']],
+    ['list',     ['stichwort']],
     ['list',     ['tabCounters']],
     ['mission',  ['missionBox'], null, null, 'mission'],
     ['mission',  ['naBadge']],
@@ -1231,6 +1344,8 @@
     ['mission',  ['missionNewFocus']],
     ['stations', ['statusbar'], null, null, 'stations'],
     ['stations', ['eta']],
+    ['stations', ['mapFilter']],
+    ['stations', ['schoolTimes']],
     ['stations', ['personnel', 'personnelMulti'], 'Personal', 'Bedarf je Wache sehen und Personal gesammelt zuordnen', 'stations'],
     ['stations', ['buildingNotes']],
     ['plan',     ['planner']],
@@ -1295,12 +1410,194 @@
     if (settings.speedBar && !speedList.length && !speedLoading) loadSpeeds();
     decorateBuildings();
     decorateMissions();
+    renderMapFilter();
+    renderCourses();
     renderHeaderStats();
     renderTabCounters();
     loadOwnVehicles();
     if (needsSpots() && !buildingSpots.length) loadBuildingSpots();
     if (settings.personnel && !buildingInfo.size) loadBuildings(); else decoratePersonnel();
   }
+
+  // =====================================================================
+  // Karten-Filter: blendet nur per CSS aus, dadurch gilt er auch für neu gesetzte Symbole
+  // =====================================================================
+  const MAP_LAYERS = [ // [Schlüssel, Name, CSS-Auswahl innerhalb der Karte]
+    ['missions',  'Einsätze',       ['img[src*="marker/missions/"]']],
+    ['vehicles',  'Fahrzeuge',      ['img[src*="vehicleGraphicFile"]', 'img[src*="marker/vehicles/"]']],
+    ['routes',    'Fahrtwege',      ['.leaflet-overlay-pane path[fill="none"]']],
+    ['stations',  'Wachen',         ['img[src*="marker/departments/"][src*="Department."]']],
+    ['schools',   'Schulen',        ['img[src*="marker/departments/"][src*="School."]']],
+    ['hospitals', 'Krankenhäuser',  ['img[src*="marker/departments/hospital"]']],
+    ['control',   'Leitstellen',    ['img[src*="marker/departments/controlCenter"]']],
+  ];
+  let mapFilterBox = null, mapFilterOpen = false;
+  const mapEl = document.getElementById('mapid');
+  if (mapEl) {
+    const css = document.createElement('style');
+    css.textContent = MAP_LAYERS.map(([k, , sel]) => sel.map(x => `#mapid.rh-hide-${k} ${x}`).join(',') + ' { display:none !important; }').join('\n') + `
+      #rh-mapfilter { position:absolute; top:10px; right:10px; z-index:1000; display:flex; flex-direction:column; align-items:flex-end; gap:4px;
+        font:12px Arial, sans-serif; color:#fff; cursor:default; }
+      #rh-mapfilter > button { display:flex; align-items:center; justify-content:center; width:34px; height:34px; padding:0; cursor:pointer;
+        background:#fff; color:#222; border:2px solid rgba(0,0,0,.25); border-radius:6px; }
+      #rh-mapfilter > button.rh-on { background:#FFB300; }
+      #rh-mapfilter .rh-mf-list { padding:4px; background:#21242b; border:1px solid rgba(255,255,255,.18); border-radius:10px;
+        box-shadow:0 10px 24px rgba(0,0,0,.5); }
+      #rh-mapfilter label { display:flex; align-items:center; gap:7px; margin:0; padding:4px 8px; white-space:nowrap; cursor:pointer;
+        font-weight:400; border-radius:6px; }
+      #rh-mapfilter label:hover { background:rgba(255,255,255,.08); }
+      #rh-mapfilter input { accent-color:#28a745; margin:0; }`;
+    document.head.appendChild(css);
+  }
+  function renderMapFilter() {
+    if (!mapEl) return;
+    const hidden = settings.mapFilter ? settings.mapHidden || [] : [];
+    MAP_LAYERS.forEach(([k]) => mapEl.classList.toggle('rh-hide-' + k, hidden.includes(k)));
+    if (!settings.mapFilter) { mapFilterBox?.remove(); mapFilterBox = null; return; }
+    if (!mapFilterBox) {
+      mapFilterBox = document.createElement('div');
+      mapFilterBox.id = 'rh-mapfilter';
+      // Klicks und Mausrad nicht an die Karte weiterreichen (sonst zoomt oder verschiebt sie)
+      ['click', 'dblclick', 'mousedown', 'pointerdown', 'touchstart', 'wheel'].forEach(t => mapFilterBox.addEventListener(t, e => e.stopPropagation()));
+      mapFilterBox.addEventListener('click', e => {
+        if (e.target.closest('button')) { mapFilterOpen = !mapFilterOpen; renderMapFilter(); }
+      });
+      mapFilterBox.addEventListener('change', e => {
+        const set = new Set(settings.mapHidden || []);
+        e.target.checked ? set.delete(e.target.value) : set.add(e.target.value);
+        settings.mapHidden = [...set];
+        saveSettings();
+        renderMapFilter();
+      });
+      mapEl.appendChild(mapFilterBox);
+    }
+    mapFilterBox.innerHTML = `<button type="button" class="${hidden.length ? 'rh-on' : ''}" aria-expanded="${mapFilterOpen}"
+        title="Karten-Filter${hidden.length ? ` – ${hidden.length} ausgeblendet` : ''}" aria-label="Karten-Filter">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M12 3l9 5-9 5-9-5z"/><path d="M3 13l9 5 9-5"/></svg></button>
+      ${mapFilterOpen ? `<div class="rh-mf-list">${MAP_LAYERS.map(([k, name]) =>
+        `<label><input type="checkbox" value="${k}"${hidden.includes(k) ? '' : ' checked'}> ${name}</label>`).join('')}</div>` : ''}`;
+  }
+  renderMapFilter();
+  document.addEventListener('click', () => { if (mapFilterOpen) { mapFilterOpen = false; renderMapFilter(); } });
+
+  // =====================================================================
+  // Lehrgänge: Restzeit an den Schulen (die Daten stehen nur im Wachenfenster)
+  // =====================================================================
+  const courseCache = new Map(); // Schul-ID -> { at, list:[{ name, end, pupils }], busy }
+  async function loadCourses(id) {
+    const entry = courseCache.get(id) || { at: 0, list: null };
+    if (entry.busy || Date.now() - entry.at < 30000) return;
+    entry.busy = true;
+    courseCache.set(id, entry);
+    try {
+      const html = await fetch('/department/' + id).then(r => (r.ok ? r.text() : Promise.reject(new Error('HTTP ' + r.status))));
+      const doc = new DOMParser().parseFromString(html, 'text/html');
+      entry.list = [...doc.querySelectorAll('tr')].filter(tr => tr.querySelector('.time-countdown[endtime]')).map(tr => ({
+        id: tr.querySelector('a[href^="course/"]')?.getAttribute('href').split('/')[1],
+        end: +tr.querySelector('.time-countdown').getAttribute('endtime') * 1000,
+      }));
+    } catch (e) { console.warn('[ReSi-Helfer] Lehrgänge nicht lesbar', e); }
+    entry.at = Date.now();
+    entry.busy = false;
+    renderCourses();
+  }
+  const courseLeft = end => { // läuft sekundengenau wie eine Uhr
+    const t = Math.round((end - Date.now()) / 1000);
+    if (t <= 0) return 'fertig';
+    const d = Math.floor(t / 86400), two = n => String(n).padStart(2, '0');
+    return `${d ? d + ' T ' : ''}${two(Math.floor(t / 3600) % 24)}:${two(Math.floor(t / 60) % 60)}:${two(t % 60)}`;
+  };
+  // ersetzt die Lehrgangszeile des Spiels durch eine eigene Kachel; der Klick öffnet weiterhin den Lehrgang
+  function renderCourses() {
+    document.querySelectorAll('#departments .vehicle[usercourseid]').forEach(row => {
+      const card = row.closest('.card[userdepartmentid]');
+      const name = row.querySelector('.vehicle-name');
+      let tile = row.querySelector('.rh-course');
+      const restore = () => { tile?.remove(); row.classList.remove('rh-course-row'); };
+      if (!settings.schoolTimes || !card || !name) return restore();
+      if (card.classList.contains('collapsed')) return;
+      const id = card.getAttribute('userdepartmentid');
+      loadCourses(id);
+      const course = courseCache.get(id)?.list?.find(c => c.id === row.getAttribute('usercourseid'));
+      if (!course) return restore(); // ohne Zeitangabe bleibt die Zeile des Spiels stehen
+      if (!tile) {
+        tile = document.createElement('div');
+        tile.className = 'rh-course';
+        tile.innerHTML = `<div class="rh-course-name"></div><div class="rh-course-foot">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+          <b class="rh-course-left"></b><span class="rh-course-pupils" title="Schüler / Plätze"></span></div>`;
+        row.appendChild(tile);
+        row.classList.add('rh-course-row');
+      }
+      // Name und Schülerzahl aus der (ausgeblendeten) Zeile des Spiels übernehmen
+      const pupils = name.querySelector('span');
+      setText(tile.querySelector('.rh-course-name'), [...name.childNodes].filter(n => n.nodeType === Node.TEXT_NODE).map(n => n.textContent).join('').trim());
+      setText(tile.querySelector('.rh-course-pupils'), (pupils?.textContent || '').replace(/[()]/g, ''));
+      setText(tile.querySelector('.rh-course-left'), courseLeft(course.end));
+      tile.title = `Fertig ${new Date(course.end).toLocaleString('de-DE', { weekday: 'long', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })} Uhr`;
+    });
+  }
+  const courseCss = document.createElement('style');
+  courseCss.textContent = `
+    #departments .vehicle.rh-course-row { display:block; cursor:pointer; }
+    #departments .vehicle.rh-course-row > :not(.rh-course) { display:none !important; }
+    #departments .rh-course { width:100%; box-sizing:border-box; padding:7px 10px 8px; border-radius:10px; background:rgba(255,255,255,.07); color:#fff; }
+    #departments .rh-course:hover { background:rgba(255,255,255,.13); }
+    #departments .rh-course-name { font-size:13px; font-weight:700; line-height:1.25; overflow-wrap:anywhere; }
+    #departments .rh-course-foot { display:flex; align-items:center; gap:6px; margin-top:4px; color:#3ddc63; }
+    #departments .rh-course-foot svg { flex:none; width:14px !important; height:14px !important; margin:0; fill:none !important; }
+    #departments .rh-course-left { font-size:15px; font-variant-numeric:tabular-nums; white-space:nowrap; }
+    #departments .rh-course-pupils { margin-left:auto; font-size:11.5px; color:#b1b1b1; white-space:nowrap; }`;
+  document.head.appendChild(courseCss);
+  setInterval(renderCourses, 1000);
+  document.getElementById('departments')?.addEventListener('click', () => setTimeout(renderCourses, 50));
+
+  function stwSettingsHtml() {
+    const own = Object.keys(settings.stwTypes || {}).length;
+    return `
+      <div class="rh-cc-row"><div class="rh-cc-lbl"><b>Bundesland</b><small>Vorauswahl der Stichwörter</small></div>
+        <select class="rh-stw-land" data-stw-land>${Object.entries(STW_PRESETS).map(([k, p]) =>
+          `<option value="${k}"${k === settings.stwLand ? ' selected' : ''}>${p.name}</option>`).join('')}</select></div>
+      <div class="rh-cc-row rh-stw-row"><div class="rh-cc-lbl"><b>Stichwörter anpassen</b>
+        <small>Leeres Feld = Vorgabe. Einzelne Einsatzarten änderst du per Klick auf das Stichwort in der Liste.</small></div>
+        <div class="rh-stw-grid">${STW_KINDS.map(([k, label]) => `<label><span>${label}</span>
+          <input type="text" maxlength="${STW_MAX}" data-stw-key="${k}" value="${esc(settings.stwCodes?.[settings.stwLand]?.[k] ?? '')}"
+            placeholder="${esc(stwPreset().codes[k])}"></label>`).join('')}</div>
+        <div class="rh-cc-btns"><button type="button" class="rh-upd-btn rh-upd-check" data-stw-reset>Zurück zur Vorgabe${own ? ` (auch ${own} einzelne)` : ''}</button></div></div>`;
+  }
+  const stwSetCss = document.createElement('style');
+  stwSetCss.textContent = `
+    #rh-cc .rh-stw-land, #rh-cc .rh-stw-grid input { background:#21242b; color:#fff; border:2px solid #707070; border-radius:100px; padding:3px 10px; font-size:12px; }
+    #rh-cc .rh-stw-row { flex-wrap:wrap; }
+    #rh-cc .rh-stw-grid { flex-basis:100%; display:grid; grid-template-columns:repeat(auto-fill, minmax(150px, 1fr)); gap:6px 10px; }
+    #rh-cc .rh-stw-grid label { display:flex; flex-direction:column; gap:2px; margin:0; font-size:11px; font-weight:400; color:#b1b1b1; }
+    #rh-cc .rh-stw-grid input { width:100%; box-sizing:border-box; }`;
+  document.head.appendChild(stwSetCss);
+  function stwChanged() {
+    saveSettings();
+    stwRefresh();
+  }
+  document.addEventListener('change', e => {
+    if (e.target.matches?.('[data-stw-land]')) {
+      settings.stwLand = e.target.value;
+      stwChanged();
+      renderCenter();
+    } else if (e.target.matches?.('[data-stw-key]')) {
+      const land = { ...settings.stwCodes?.[settings.stwLand] }, v = e.target.value.trim();
+      if (v) land[e.target.dataset.stwKey] = v; else delete land[e.target.dataset.stwKey];
+      settings.stwCodes = { ...settings.stwCodes, [settings.stwLand]: land };
+      stwChanged();
+    }
+  }, true);
+  document.addEventListener('click', e => {
+    if (!e.target.closest?.('[data-stw-reset]')) return;
+    settings.stwCodes = { ...settings.stwCodes, [settings.stwLand]: {} };
+    settings.stwTypes = {};
+    stwChanged();
+    renderCenter();
+  }, true);
+  stwRefresh = () => decorateMissions();
+  window.addEventListener('storage', e => { if (e.key === SETTINGS_KEY) decorateMissions(); });
 
   // Alle Seiten des Kontrollzentrums – die Reiterleiste nutzt diese Liste.
   // Als Funktion, weil die Symbole erst weiter unten definiert sind.
@@ -1780,7 +2077,10 @@
   // Kontrollzentrum: Module + Einstellungen (großes Fenster)
   // =====================================================================
   const MOD_ICONS = {
+    stichwort:     '<path d="M3 12V4h8l10 10-8 8z"/><path d="M7.5 8.5h.01"/>',
     statusbar:     '<path d="M4 20V11M10 20V5M16 20v-6M2 20h20"/>',
+    mapFilter:     '<path d="M12 3l9 5-9 5-9-5z"/><path d="M3 13l9 5 9-5"/>',
+    schoolTimes:   '<path d="M2 9l10-5 10 5-10 5z"/><path d="M6 11v5c3 3 9 3 12 0v-5M22 9v6"/>',
     countdown:     '<circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2.5M9 2h6"/>',
     missionInfo:   '<circle cx="12" cy="12" r="8.5"/><path d="M14.5 9.5c-.5-1-1.4-1.5-2.5-1.5-1.5 0-2.5.8-2.5 2s1 1.6 2.5 2 2.5.8 2.5 2-1 2-2.5 2c-1.1 0-2-.5-2.5-1.5M12 6.5V8M12 16v1.5"/>',
     buildingNotes: '<path d="M4 4h11l5 5v11H4z"/><path d="M15 4v5h5M8 13h8M8 17h5"/>',
@@ -2638,6 +2938,8 @@ VU mit LKW (LKW frontal gegen LKW),6.200,6,,,,2,,,1,2,,,,,1,,,,,,,4
         ${sec('list', GROUPS.list, 'missionSortBar', `
           ${sw('missionInfo')}
           ${sw('countdown')}
+          ${sw('stichwort')}
+          ${stwSettingsHtml()}
           <div class="rh-cc-row"><div class="rh-cc-lbl"><b>Countdown hervorheben</b><small>Restzeit wird grün, wenn weniger als so viele Sekunden übrig sind</small></div>
             ${num('countdownSoon', 0, 600, 5, 's')}</div>
           <div class="rh-cc-row"><div class="rh-cc-lbl"><b>Freigabe gilt als versorgt ab</b>
@@ -2667,6 +2969,8 @@ VU mit LKW (LKW frontal gegen LKW),6.200,6,,,,2,,,1,2,,,,,1,,,,,,,4
         `)}
         ${sec('stations', GROUPS.stations, 'statusbar', `
           ${sw('statusShowAll', 'Alle Status in der Statusleiste', 'Auch leere Status 5–8 anzeigen')}
+          ${sw('mapFilter')}
+          ${sw('schoolTimes')}
           ${sw('personnel')}
           ${sw('personnelMulti')}
         `)}
@@ -3984,6 +4288,13 @@ VU mit LKW (LKW frontal gegen LKW),6.200,6,,,,2,,,1,2,,,,,1,,,,,,,4
   // =====================================================================
   function runMissionFrame() {
     const missionTypeId = document.querySelector('.detail-title[missionid]').getAttribute('missionid');
+    let stwType = null;
+    stwRefresh = () => renderStichwort(document.querySelector('.detail-title[missionid]'), stwType);
+    fetch('/api/missions').then(r => r.json()).then(types => {
+      stwType = Object.values(types).find(t => String(t.id) === missionTypeId) || null;
+      stwRefresh();
+    }).catch(e => console.warn('[ReSi-Helfer] Stichwort: Einsatztypen nicht geladen', e));
+    window.addEventListener('storage', e => { if (e.key === SETTINGS_KEY) setTimeout(stwRefresh); });
     const missionId = location.pathname.match(/\/mission\/(\d+)/)[1];
 
     const style = document.createElement('style');
