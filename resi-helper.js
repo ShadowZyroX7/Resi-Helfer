@@ -24,7 +24,6 @@
     statusbar: true,
     sounds: true,            // Hauptschalter für alle Töne
     s5Sound: true,
-    s5Title: true,
     callSound: true,
     callDesktop: false,
     countdown: true,
@@ -63,7 +62,6 @@
     eta: true,               // Ankunftszeit fahrender Fahrzeuge
     fleetKm: true,           // Kilometerstand je Fahrzeug erfassen (Fuhrpark)
     buyAssist: true,         // Fahrzeug-Shop: fehlende Fahrzeuge laut Soll + nächster Funkrufname
-    alarmFax: true,          // Einsatzfenster: Alarmfax
     hotkeys: true,           // Tastenkürzel im Einsatzfenster und beim Einsatz anlegen
     missionNewFocus: true,   // Einsatz anlegen: Cursor direkt ins Einsatzstichwort
     buildingNotes: true,     // eigene Notizen an Wachen
@@ -77,12 +75,18 @@
       prevMission: 'A',
       nextMission: 'D',
       alarmNext: 'Alt+Enter',
-      fax: 'P',
     },
   };
   const settings = Object.assign({}, DEFAULTS, JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}'));
   settings.keys = Object.assign({}, DEFAULTS.keys, settings.keys || {}); // neue Aktionen ergänzen
   const saveSettings = () => localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+  // Jedes Fenster (Leitstelle, Einsatz …) speichert den ganzen Satz – darum Änderungen der anderen sofort übernehmen,
+  // sonst überschreibt die nächste Speicherung sie mit dem alten Stand
+  window.addEventListener('storage', e => {
+    if (e.key !== SETTINGS_KEY || !e.newValue) return;
+    Object.assign(settings, JSON.parse(e.newValue));
+    settings.keys = Object.assign({}, DEFAULTS.keys, settings.keys || {});
+  });
 
   // =====================================================================
   // Realbau: gemeinsame Daten (Leitstelle und Wachenfenster)
@@ -258,7 +262,6 @@
     ['prevMission', 'Vorheriger Einsatz',      'Einsatzfenster – springt in der Einsatzliste nach oben'],
     ['nextMission', 'Nächster Einsatz',        'Einsatzfenster – springt in der Einsatzliste nach unten'],
     ['alarmNext',  'Alarmieren & nächster Einsatz', 'Einsatzfenster – alarmiert und springt danach zum nächsten Einsatz'],
-    ['fax',        'Alarmfax',                 'Einsatzfenster – Einsatz als Faxblatt zeigen'],
   ];
   // "Ctrl+Shift+Enter" aus einem Tastendruck; Buchstaben/Ziffern unabhängig von Shift
   function comboFromEvent(e) {
@@ -277,6 +280,17 @@
   // =====================================================================
   // Hilfsfunktionen
   // =====================================================================
+  // Text ändern, ohne die Beobachter auszulösen (nur die Zeichen, kein neuer Textknoten)
+  const setText = (el, text) => {
+    if (el.firstChild?.nodeType !== Node.TEXT_NODE) el.textContent = text;
+    else if (el.firstChild.data !== text) el.firstChild.data = text;
+  };
+  // Luftlinie in km zwischen zwei Punkten { lat, lng }
+  function airKm(a, b) {
+    const r = x => x * Math.PI / 180;
+    const h = Math.sin(r(b.lat - a.lat) / 2) ** 2 + Math.cos(r(a.lat)) * Math.cos(r(b.lat)) * Math.sin(r(b.lng - a.lng) / 2) ** 2;
+    return 12742 * Math.asin(Math.sqrt(h));
+  }
   function observe(el, fn, opts) {
     if (!el) return;
     let pending = false;
@@ -320,20 +334,6 @@
     audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
     if (audioCtx.state === 'suspended') audioCtx.resume();
   }, { once: true });
-
-  // Tab-Titel blinken lassen
-  const baseTitle = document.title;
-  let titleAlert = null, titleTimer = null;
-  function setTitleAlert(text) {
-    titleAlert = text;
-    clearInterval(titleTimer);
-    if (!text) { document.title = baseTitle; return; }
-    let on = false;
-    titleTimer = setInterval(() => {
-      on = !on;
-      document.title = on ? text : baseTitle;
-    }, 900);
-  }
 
   if (isMissionFrame) { runMissionFrame(); return; }
   if (isDepartmentFrame) { runDepartmentFrame(); return; }
@@ -426,7 +426,7 @@
       .map(s => `<span class="rh-s${filter === s ? ' rh-active' : ''}${counts[s] ? '' : ' rh-zero'}"
                   data-s="${s}" title="Status ${s}: ${LABELS[s] || ''} – klicken zum Filtern"
                   style="background:${COLORS[s] || '#777'}">S${s}: ${counts[s] || 0}</span>`).join('');
-    bar.innerHTML = chips;
+    if (bar.dataset.html !== chips) { bar.dataset.html = chips; bar.innerHTML = chips; }
   }
 
   bar.addEventListener('click', e => {
@@ -539,19 +539,11 @@
     const ids = new Set(items.map(el => el.getAttribute('uservehicleid')));
     const isNew = [...ids].some(id => !knownS5.has(id));
     knownS5 = ids;
-
     if (isNew && settings.sounds && settings.s5Sound) beep(SOUND_S5);
-    if (settings.s5Title && ids.size > 0) {
-      const text = `🔴 ${ids.size}× Sprechwunsch!`;
-      if (titleAlert !== text) setTitleAlert(text);
-    } else if (titleAlert) {
-      setTitleAlert(null);
-    }
   }
-  // vorhandene Sprechwünsche beim Laden nicht anpiepen, aber im Titel zeigen
+  // vorhandene Sprechwünsche beim Laden nicht anpiepen
   knownS5 = new Set([...s5Container.querySelectorAll('[uservehicleid]')].map(el => el.getAttribute('uservehicleid')));
   observe(s5Container, checkS5);
-  checkS5();
 
   // =====================================================================
   // 3) Einsätze: Countdown + Farbe nach Einsatzart
@@ -680,7 +672,7 @@
         const left = ft ? Math.round((Date.parse(ft) - now) / 1000) : NaN;
         if (!settings.countdown || !(left > 0)) { cd.classList.add('rh-hidden'); continue; }
         const txt = `⏱ ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
-        if (cd.textContent !== txt) cd.textContent = txt;
+        setText(cd, txt);
         cd.classList.remove('rh-hidden');
         cd.classList.toggle('rh-cd-soon', left <= (+settings.countdownSoon || 0));
       }
@@ -722,12 +714,14 @@
 
   const sortCss = document.createElement('style');
   sortCss.textContent = `
+    /* Tempo und Sortierung teilen sich eine Zeile, damit für die Einsätze mehr Platz bleibt */
+    #rh-tools { display:flex; align-items:center; gap:6px; min-width:0; padding:0 12px; }
+    #rh-sortbar { flex:1; display:flex; align-items:center; gap:6px; min-width:0; padding:6px 0 2px; font-size:12px; color:#b1b1b1; }
     /* width:0 + flex:1: die Auswahl richtet sich nach der Spalte, statt sie mit langen Texten breiter zu drücken */
-    #rh-sortbar { display:flex; align-items:center; gap:8px; min-width:0; padding:6px 12px 2px; font-size:12px; color:#b1b1b1; }
-    #rh-sortbar select { flex:1 1 0; width:0; min-width:0; text-overflow:ellipsis; background:#21242b; color:#fff; border:2px solid #b1b1b1; border-radius:100px;
-      padding:2px 10px; font:700 12px Arial, sans-serif; cursor:pointer; outline:none; }
+    #rh-sortbar select { flex:1 1 0; width:0; min-width:0; height:24px; text-overflow:ellipsis; background:#21242b; color:#fff; border:2px solid #b1b1b1; border-radius:100px;
+      padding:0 8px; font:700 12px Arial, sans-serif; cursor:pointer; outline:none; }
     #rh-sortbar select:focus { border-color:#28a745; }
-    #rh-sortbar button { flex:none; width:26px; height:22px; padding:0; background:#21242b; color:#fff; border:2px solid #b1b1b1;
+    #rh-sortbar button { flex:none; width:26px; height:24px; padding:0; background:#21242b; color:#fff; border:2px solid #b1b1b1;
       border-radius:100px; font:700 13px Arial, sans-serif; line-height:16px; cursor:pointer; }
     #rh-sortbar button:disabled { opacity:.35; cursor:default; }
     .rh-mine { display:inline-flex; align-items:center; gap:4px; margin-top:3px; padding:0 7px; border-radius:20px;
@@ -742,9 +736,12 @@
   // Sortier-Auswahl unter den Reitern "Einsätze | Freigaben"
   const sortBar = document.createElement('div');
   sortBar.id = 'rh-sortbar';
-  sortBar.innerHTML = `<span>Sortieren:</span><select title="Einsatzliste sortieren">
+  sortBar.innerHTML = `<select title="Einsatzliste sortieren" aria-label="Einsatzliste sortieren">
     ${SORTS.map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}</select><button type="button"></button>`;
-  document.querySelector('#missions .panel-headline')?.after(sortBar);
+  const toolRow = document.createElement('div'); // gemeinsame Zeile: links Tempo, rechts Sortierung
+  toolRow.id = 'rh-tools';
+  document.querySelector('#missions .panel-headline')?.after(toolRow);
+  toolRow.appendChild(sortBar);
   const sortSelect = sortBar.querySelector('select');
   const sortDirBtn = sortBar.querySelector('button');
 
@@ -756,35 +753,33 @@
   const SPEED_KEY = 'resiHelfer.speedOptions'; // { t, url, list: [{ value, seconds, label }] }
   const speedCss = document.createElement('style');
   speedCss.textContent = `
-    #rh-speed { display:flex; align-items:center; gap:8px; min-width:0; padding:8px 12px 2px; font-size:12px; color:#b1b1b1; }
-    #rh-speed > span, #rh-sortbar > span { flex:none; width:58px; text-align:left; }
-    #rh-speed .rh-sp-wrap { flex:1; min-width:0; container-type:inline-size; }
-    /* schmale Spalte: 4 × 2, sonst alle Stufen gleich breit in einer Reihe – nie eine einzelne Stufe in der zweiten Zeile */
-    #rh-speed .rh-sp-seg { display:grid; grid-template-columns:repeat(4, minmax(0, 1fr)); gap:2px; padding:2px; background:#21242b;
-      border:1px solid rgba(255,255,255,.1); border-radius:14px; }
-    @container (min-width: 268px) { #rh-speed .rh-sp-seg { grid-template-columns:none; grid-auto-flow:column; grid-auto-columns:minmax(0, 1fr); } }
-    #rh-speed button { display:flex; align-items:baseline; justify-content:center; height:24px; min-width:0; padding:0; border:0;
+    #rh-speed { position:relative; flex:none; padding:6px 0 2px; font-size:12px; color:#b1b1b1; }
+    #rh-speed button { display:flex; align-items:center; justify-content:center; height:24px; min-width:0; padding:0; border:0;
       background:transparent; color:#ced4da; border-radius:100px; font:700 12.5px/24px Arial, sans-serif; font-variant-numeric:tabular-nums;
       white-space:nowrap; cursor:pointer; transition:background .15s, color .15s; }
     #rh-speed button small { margin-left:1px; font-size:9.5px; font-weight:400; opacity:.65; }
-    #rh-speed button.rh-pause { align-items:center; }
     #rh-speed button svg { width:11px; height:11px; fill:currentColor; }
-    #rh-speed button:hover:not(:disabled):not(.rh-act) { background:rgba(255,255,255,.09); color:#fff; }
     #rh-speed button:focus-visible { outline:2px solid #fff; outline-offset:-2px; }
-    #rh-speed button.rh-act { background:#28a745; color:#fff; }
-    #rh-speed button.rh-act small { opacity:.9; }
-    #rh-speed button.rh-act.rh-pause { background:#FFB300; color:#21242b; }
+    #rh-speed .rh-sp-now { gap:5px; padding:0 9px; background:#28a745; color:#fff; }
+    #rh-speed .rh-sp-now.rh-pause { background:#FFB300; color:#21242b; }
+    #rh-speed .rh-sp-now i { font-style:normal; font-size:9px; opacity:.8; }
+    #rh-speed .rh-sp-menu { position:absolute; top:100%; left:0; z-index:1000; width:196px; margin-top:3px; padding:4px; background:#21242b;
+      border:1px solid rgba(255,255,255,.18); border-radius:14px; box-shadow:0 10px 24px rgba(0,0,0,.55); }
+    #rh-speed .rh-sp-title { padding:2px 6px 5px; font-size:11px; }
+    #rh-speed .rh-sp-seg { display:grid; grid-template-columns:repeat(4, minmax(0, 1fr)); gap:3px; }
+    #rh-speed .rh-sp-seg button:hover:not(:disabled):not(.rh-act) { background:rgba(255,255,255,.09); color:#fff; }
+    #rh-speed .rh-sp-seg button.rh-act { background:#28a745; color:#fff; }
+    #rh-speed .rh-sp-seg button.rh-act.rh-pause { background:#FFB300; color:#21242b; }
     #rh-speed button:disabled { cursor:wait; opacity:.6; }
-    #rh-speed.rh-off > span, #rh-speed.rh-off .rh-sp-wrap { opacity:.38; filter:grayscale(1); }
-    #rh-speed.rh-off button:disabled { cursor:not-allowed; opacity:1; }
-    #rh-speed .rh-sp-msg { flex:1; }
-    #rh-speed .rh-sp-msg button { display:inline-block; margin-left:6px; padding:0 9px; border:2px solid #b1b1b1; }
+    #rh-speed.rh-off .rh-sp-now { opacity:.38; filter:grayscale(1); cursor:not-allowed; }
+    #rh-speed .rh-sp-msg button { display:inline-block; margin-top:6px; padding:0 9px; border:2px solid #b1b1b1; }
   `;
   document.head.appendChild(speedCss);
 
   const speedBar = document.createElement('div');
   speedBar.id = 'rh-speed';
-  document.querySelector('#missions .panel-headline')?.after(speedBar);
+  toolRow.prepend(speedBar);
+  let speedOpen = false; // Stufen aufgeklappt?
   let speedList = readJSON(SPEED_KEY, null)?.list || [];
   let speedBusy = false, speedState = '', speedLoading = false;
 
@@ -851,17 +846,21 @@
     const shared = sharedTabOpen(); // Verbandseinsätze: das Tempo gilt nur für eigene Einsätze
     speedBar.classList.toggle('rh-off', shared);
     speedBar.title = shared ? 'Das Tempo gilt nur für eigene Einsätze – wechsle zum Reiter „Einsätze“' : '';
-    const state = JSON.stringify([speedList, now, speedBusy, speedLoading, shared]);
+    if (shared) speedOpen = false;
+    const state = JSON.stringify([speedList, now, speedBusy, speedLoading, shared, speedOpen]);
     if (state === speedState) return;
     speedState = state;
-    speedBar.innerHTML = speedList.length ? `<span title="Wie oft neue Einsätze kommen">Tempo</span>
-      <div class="rh-sp-wrap"><div class="rh-sp-seg" role="group" aria-label="Einsatzgeschwindigkeit">${speedList.map(o => `
+    const menu = speedList.length ? `<div class="rh-sp-title">Wie oft neue Einsätze kommen</div>
+      <div class="rh-sp-seg" role="group" aria-label="Einsatzgeschwindigkeit">${speedList.map(o => `
         <button type="button" data-speed="${o.value}" aria-pressed="${o.seconds === now}"
-          class="${o.seconds === now ? 'rh-act' : ''}${o.seconds ? '' : ' rh-pause'}" ${speedBusy || shared ? 'disabled' : ''}
+          class="${o.seconds === now ? 'rh-act' : ''}${o.seconds ? '' : ' rh-pause'}" ${speedBusy ? 'disabled' : ''}
           title="${esc(o.seconds ? `Neuer Einsatz etwa alle ${speedLabel(o.seconds)}` : 'Pause – keine neuen Einsätze')}"
-          aria-label="${esc(speedLabel(o.seconds))}">${speedFace(o.seconds)}</button>`).join('')}</div></div>`
-      : `<span>Tempo</span><div class="rh-sp-msg">${speedLoading ? 'Lade Stufen …'
+          aria-label="${esc(speedLabel(o.seconds))}">${speedFace(o.seconds)}</button>`).join('')}</div>`
+      : `<div class="rh-sp-msg">${speedLoading ? 'Lade Stufen …'
         : 'Stufen nicht gefunden – einmal die Tempo-Auswahl im Spiel öffnen.<button type="button" data-speed-retry>Erneut suchen</button>'}</div>`;
+    speedBar.innerHTML = `<button type="button" class="rh-sp-now${speedList.length && !now ? ' rh-pause' : ''}" data-speed-menu aria-expanded="${speedOpen}"
+        aria-label="Einsatz-Tempo">${speedList.length ? speedFace(now) : 'Tempo'}<i>▾</i></button>
+      ${speedOpen ? `<div class="rh-sp-menu">${menu}</div>` : ''}`;
   }
 
   // wie das Spiel selbst: Stufe speichern, dann dem laufenden Einsatz-Takt die Sekunden mitgeben
@@ -893,9 +892,15 @@
 
   speedBar.addEventListener('click', e => {
     if (e.target.closest('[data-speed-retry]')) return loadSpeeds(true);
+    if (e.target.closest('[data-speed-menu]')) {
+      if (!sharedTabOpen()) { speedOpen = !speedOpen; renderSpeed(); }
+      return;
+    }
     const b = e.target.closest('[data-speed]');
-    if (b) setSpeed(+b.dataset.speed);
+    if (b) { speedOpen = false; setSpeed(+b.dataset.speed); renderSpeed(); }
   });
+  // Klick daneben klappt die Stufen wieder zu
+  document.addEventListener('click', e => { if (speedOpen && !speedBar.contains(e.target)) { speedOpen = false; renderSpeed(); } }, true);
   // wurde das Tempo im Spiel selbst geändert, zieht die Leiste nach
   setInterval(renderSpeed, 1000);
   // beim Wechsel zwischen "Einsätze" und "Freigaben" sofort nachziehen (das Spiel schaltet erst nach dem Klick um)
@@ -967,7 +972,7 @@
   async function loadBuildingSpots() {
     try {
       const list = await fetch('/api/userBuildings').then(r => r.json());
-      buildingSpots = list.map(b => b.location).filter(l => l && isFinite(l.lat) && isFinite(l.lng));
+      buildingSpots = list.filter(b => !NO_STAFF_TYPES.has(b.buildingType)).map(b => b.location).filter(l => l && isFinite(l.lat) && isFinite(l.lng));
       spotById = new Map(list.filter(b => isFinite(b.location?.lat) && isFinite(b.location?.lng)).map(b => [String(b.userBuildingID), b.location]));
       applyMissionSort();
     } catch (e) { console.warn('[ReSi-Helfer] userBuildings fehlgeschlagen', e); }
@@ -975,12 +980,7 @@
   // Luftlinie in km zur nächsten eigenen Wache
   function nearestKm(lat, lng) {
     if (!buildingSpots.length || !isFinite(lat) || !isFinite(lng)) return Infinity;
-    const rad = x => x * Math.PI / 180;
-    return Math.min(...buildingSpots.map(b => {
-      const dLat = rad(b.lat - lat), dLng = rad(b.lng - lng);
-      const a = Math.sin(dLat / 2) ** 2 + Math.cos(rad(lat)) * Math.cos(rad(b.lat)) * Math.sin(dLng / 2) ** 2;
-      return 12742 * Math.asin(Math.sqrt(a));
-    }));
+    return Math.min(...buildingSpots.map(b => airKm({ lat, lng }, b)));
   }
 
   const enoughLimit = () => Math.max(1, +settings.sharedEnough || 1);
@@ -1017,12 +1017,6 @@
     const [k0, s0] = DRIVE_POINTS[i - 1], [k1, s1] = DRIVE_POINTS[i];
     return s0 + (km - k0) * (s1 - s0) / (k1 - k0);
   }
-  function airKm(a, b) {
-    const r = x => x * Math.PI / 180;
-    const h = Math.sin(r(b.lat - a.lat) / 2) ** 2 + Math.cos(r(a.lat)) * Math.cos(r(b.lat)) * Math.sin(r(b.lng - a.lng) / 2) ** 2;
-    return 12742 * Math.asin(Math.sqrt(h));
-  }
-
   // Rangfolge der Freigaben: Verbandsverdienst je Minute (Fahrzeit + 10 Minuten, damit nicht jeder Kleinsteinsatz nebenan gewinnt)
   function computeShareTips() {
     const tips = [];
@@ -1184,7 +1178,7 @@
   // =====================================================================
   // Symbol in der Kopfleiste öffnet das Kontrollzentrum
   // =====================================================================
-  const VERSION = '0.24.2';
+  const VERSION = '0.24.3';
   // Name und Erklärung je Einstellung – gleich auf der Modul-Seite und in den Einstellungen
   const FEATURES = {
     speedBar:        ['Einsatz-Tempo',            'Pause, 30 s, 1 min … direkt über der Einsatzliste umstellen'],
@@ -1198,7 +1192,6 @@
     missionBox:      ['Einsatz-Check',            'Benötigte Fahrzeuge, Vergütung und Dauer'],
     listBar:         ['Fahrzeugfilter',           '„Nur benötigte“ und Umkreis über der Fahrzeugliste'],
     followup:        ['Weiteralarmierung',        'Gebundene Fahrzeuge vormerken – sie fahren nach Status 1/2 weiter'],
-    alarmFax:        ['Alarmfax',                 'Einsatz als Faxblatt ansehen und drucken'],
     hotkeys:         ['Tastenkürzel',             'Eigene Tasten zum Alarmieren, Freigeben und Anlegen'],
     missionNewFocus: ['Stichwort sofort tippen',  'Beim Einsatz anlegen steht der Cursor schon im Einsatzstichwort'],
     statusbar:       ['Statusleiste S1–S8',       'Zähler über den Wachen, ein Klick filtert'],
@@ -1215,7 +1208,6 @@
     vehicleUtil:     ['Fahrzeug-Auslastung',      'Alarme und Einsatzzeit je Fahrzeug erfassen'],
     fleetKm:         ['Kilometerstand',           'Gefahrene Kilometer je Fahrzeug für den Fuhrpark erfassen'],
     sounds:          ['Töne',                     'Ton bei Sprechwunsch und neuem Anruf'],
-    s5Title:         ['Blinkender Tab',           'Der Tab-Titel blinkt bei offenem Sprechwunsch'],
     callDesktop:     ['Desktop-Benachrichtigung', 'Meldung bei neuem Notruf, wenn das Spiel im Hintergrund ist'],
   };
   // Gruppen: Modul-Seite und Einstellungen nutzen dieselben Namen in derselben Reihenfolge
@@ -1235,7 +1227,6 @@
     ['mission',  ['naBadge']],
     ['mission',  ['listBar'], null, null, 'mission'],
     ['mission',  ['followup']],
-    ['mission',  ['alarmFax']],
     ['mission',  ['hotkeys'], null, null, 'keys'],
     ['mission',  ['missionNewFocus']],
     ['stations', ['statusbar'], null, null, 'stations'],
@@ -1248,7 +1239,6 @@
     ['stats',    ['headerStats'], null, null, 'stats'],
     ['stats',    ['vehicleUtil', 'fleetKm'], 'Auslastung & Kilometer', 'Erfasst je Fahrzeug Einsatzzeit und gefahrene Kilometer', 'stats'],
     ['alerts',   ['sounds'], null, null, 'alerts'],
-    ['alerts',   ['s5Title']],
     ['alerts',   ['callDesktop']],
   ].map(([group, keys, name, desc, options]) => ({
     group, keys, options, name: name || FEATURES[keys[0]][0], desc: desc || FEATURES[keys[0]][1],
@@ -1258,7 +1248,7 @@
   const OLD_BY_KEY = { statusbar: 'Fahrzeug-Statusleiste', countdown: 'Einsatz-Countdown', missionInfo: 'Einsatzinfos', missionSortBar: 'Einsatzliste sortieren',
     sharedMine: 'Eigene Fahrzeuge bei Freigaben', tabCounters: 'Reiter-Zähler', listBar: 'Listenfilter', hotkeys: 'Einsatz-Hotkeys',
     missionNewFocus: 'Stichwort fokussieren', realbauDept: 'Realbau im Wachenfenster', plannedInShop: 'Vorgemerkte Wachen beim Kauf',
-    eta: 'Ankunftszeit ETA', s5Title: 'Sprechwunsch im Tab', callDesktop: 'Desktop-Hinweis' };
+    eta: 'Ankunftszeit ETA', callDesktop: 'Desktop-Hinweis' };
 
   const ICON = `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2"
       stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -1269,7 +1259,6 @@
   menuCss.textContent = `
     #rh-navbtn { display:flex; align-items:center; margin-right:16px; cursor:pointer; color:inherit;
       position:relative; transition:opacity .15s; }
-    #rh-navbtn:hover { opacity:.8; }
     #rh-navbtn:hover { opacity:1; }
     /* Schmale Wachenliste (Spiel-Fenster offen): Plaketten in die nächste Zeile, statt den Namen zu zerquetschen */
     #departments .card-headline:has(.rh-pers, .rh-note-btn) { flex-wrap:wrap; }
@@ -1301,7 +1290,6 @@
     if (settings.speedBar && !speedList.length && !speedLoading) loadSpeeds();
     decorateBuildings();
     decorateMissions();
-    checkS5();
     renderHeaderStats();
     renderTabCounters();
     loadOwnVehicles();
@@ -1614,7 +1602,7 @@
       const s = vehicleStatus(v);
       chip.classList.toggle('rh-eta-go', s === 3);
       chip.classList.toggle('rh-eta-tr', s === 7);
-      chip.textContent = fmtEta(ms);
+      setText(chip, fmtEta(ms));
       chip.title = (s === 3 ? 'Ankunft am Einsatzort' : s === 7 ? 'Ankunft am Ziel' : 'Ankunft an der Wache') + ` ca. ${etaClock(ms)} Uhr`;
     });
   }
@@ -1625,11 +1613,7 @@
   // Das Skript misst sie und zählt die Kilometer je Fahrzeug zusammen – solange die Leitstelle offen ist.
   // =====================================================================
   const KM_KEY = 'resiHelfer.km'; // { _since: ms, [fahrzeugId]: { km, end: [lat, lng], eta: ms } }
-  const havKm = (a, b) => {
-    const r = x => x * Math.PI / 180;
-    const h = Math.sin(r(b[0] - a[0]) / 2) ** 2 + Math.cos(r(a[0])) * Math.cos(r(b[0])) * Math.sin(r(b[1] - a[1]) / 2) ** 2;
-    return 2 * 6371 * Math.asin(Math.sqrt(h));
-  };
+  const havKm = (a, b) => airKm({ lat: +a[0], lng: +a[1] }, { lat: +b[0], lng: +b[1] });
   const pathKm = p => { let d = 0; for (let i = 1; i < p.length; i++) d += havKm(p[i - 1], p[i]); return d; };
   // laufende Fahrten (nur im Speicher): wie viel der Route ist nach der verstrichenen Zeit noch zu fahren?
   const kmLive = new Map();
@@ -1779,7 +1763,6 @@
     headerStats:   '<path d="M3 17l5-5 4 4 8-8"/><path d="M15 8h5v5"/>',
     sounds:        '<path d="M11 5L6 9H2v6h4l5 4V5z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14"/>',
     s5Sound:       '<rect x="7" y="7" width="10" height="14" rx="2"/><path d="M10 7V3M10 11h4M10 15h4"/>',
-    s5Title:       '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 9h18M7 5v4"/>',
     callSound:     '<path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2"/>',
     callDesktop:   '<path d="M6 16v-5a6 6 0 1 1 12 0v5l2 2H4z"/><path d="M10 21h4"/>',
     missionBox:    '<path d="M10 6h10M10 12h10M10 18h10"/><path d="M3.5 6l1.5 1.5L7.5 5M3.5 12l1.5 1.5L7.5 11M3.5 18l1.5 1.5L7.5 17"/>',
@@ -1793,7 +1776,6 @@
     eta:           '<circle cx="12" cy="13" r="8"/><path d="M12 9v4l3 2M9 2h6"/>',
     followup:      '<path d="M4 12h11"/><path d="M11 6l6 6-6 6"/><path d="M20 5v14"/>',
     buyAssist:     '<path d="M3 4h2l2.5 11h11L21 7H6.2"/><circle cx="9" cy="19" r="1.5"/><circle cx="17" cy="19" r="1.5"/><path d="M12 8v4M10 10h4"/>',
-    alarmFax:      '<path d="M7 9V3h10v6"/><rect x="3" y="9" width="18" height="9" rx="2"/><path d="M7 14h10v7H7z"/>',
     planner:       '<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 7.8-1.2"/>',
     speedBar:      '<path d="M4 6l8 6-8 6zM13 6l8 6-8 6z"/>',
     plannedInShop: '<path d="M3 21V9l9-6 9 6v12"/><path d="M12 10v6M9 13h6"/>',
@@ -1864,9 +1846,8 @@
     #rh-cc .rh-cc-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(190px,1fr)); gap:12px; margin-bottom:22px; }
     /* Module als Karten wie im Gebäude-Shop: oben Symbol, unten ein Balken */
     #rh-cc .rh-cc-card { display:flex; flex-direction:column; overflow:hidden; border-radius:15px; background:#21242b; text-align:center; cursor:pointer;
-      user-select:none; box-shadow:0 3px 6px rgba(0,0,0,.25); transition:transform .15s; }
+      user-select:none; box-shadow:0 3px 6px rgba(0,0,0,.25); transition:transform .15s; position:relative; }
     #rh-cc .rh-cc-card:hover { transform:translateY(-2px); }
-    #rh-cc .rh-cc-card { position:relative; }
     #rh-cc .rh-cc-gear { position:absolute; top:8px; right:8px; width:28px; height:28px; display:grid; place-items:center; padding:0; border:0;
       border-radius:50%; background:transparent; color:#8b919c; cursor:pointer; }
     #rh-cc .rh-cc-gear:hover { background:rgba(255,255,255,.1); color:#fff; }
@@ -2678,7 +2659,6 @@ VU mit LKW (LKW frontal gegen LKW),6.200,6,,,,2,,,1,2,,,,,1,,,,,,,4
             <input type="range" min="0" max="1" step="0.05" data-set="volume" value="${settings.volume}"></div>
           <div class="rh-cc-row"><div class="rh-cc-lbl"><b>Probehören</b><small>Browser spielen Töne erst nach einem Klick auf die Seite</small></div>
             <div class="rh-cc-btns"><button class="rh-btn" data-test="s5">▶ Sprechwunsch</button><button class="rh-btn" data-test="call">▶ Anruf</button></div></div>
-          ${sw('s5Title')}
           ${sw('callDesktop')}
         `)}
         ${sec('data', 'Daten & Updates', 'buildingNotes', `
@@ -2690,7 +2670,7 @@ VU mit LKW (LKW frontal gegen LKW),6.200,6,,,,2,,,1,2,,,,,1,,,,,,,4
             <small>Einstellungen, Notizen, Realbau, gelernte Varianten, Auslastung und Kilometer als Datei speichern oder laden</small></div>
             <div class="rh-cc-btns"><button class="rh-btn" data-act="export">Exportieren</button>
               <button class="rh-btn" data-act="import">Importieren</button></div></div>
-          <div class="rh-cc-row"><div class="rh-cc-lbl"><b>Alles zurücksetzen</b><small>Löscht alle Einstellungen, Notizen und den Tageszähler</small></div>
+          <div class="rh-cc-row"><div class="rh-cc-lbl"><b>Alles zurücksetzen</b><small>Löscht Einstellungen, Notizen, Realbau, Varianten, Auslastung, Kilometer und Tageszähler</small></div>
             <button class="rh-btn rh-danger" data-act="reset">Zurücksetzen</button></div>
         `)}`;
     }
@@ -2906,7 +2886,7 @@ VU mit LKW (LKW frontal gegen LKW),6.200,6,,,,2,,,1,2,,,,,1,,,,,,,4
       : 'Noch nicht geladen');
 
     const list = (items, empty, cls) => items.length ? items.map(([name, d]) => `
-        <div class="rh-st-li"><span class="rh-st-name" title="${name}">${name}</span>
+        <div class="rh-st-li"><span class="rh-st-name" title="${esc(name)}">${esc(name)}</span>
           <span class="rh-st-n">${d.n}×</span><b class="${cls}">${cls === 'rh-neg' ? '−' : '+'}${nf(d.v)}</b></div>`).join('')
       : `<div class="rh-st-empty">${empty}</div>`;
 
@@ -2956,6 +2936,7 @@ VU mit LKW (LKW frontal gegen LKW),6.200,6,,,,2,,,1,2,,,,,1,,,,,,,4
   // Realbau: Soll/Ist-Abgleich pro Wache
   // =====================================================================
   let realbau = readJSON(RB_KEY, {});
+  delete realbau.undefined; // Rest eines früheren Fehlers
   let rbNames = readJSON(RBN_KEY, {});
   let rbOrder = readJSON(RBO_KEY, {});
   let rbPlanned = readJSON(RBP_KEY, []);
@@ -3341,6 +3322,8 @@ VU mit LKW (LKW frontal gegen LKW),6.200,6,,,,2,,,1,2,,,,,1,,,,,,,4
       return renderCenter();
     }
 
+    if (act === 'reload') { loadRealbau(true); return renderCenter(); }
+
     // ---- Soll bearbeiten ----
     const soll = (realbau[b] ||= {});
     if (act === 'inc') { if (!soll[v]) orderAdd(b, v); soll[v] = (+soll[v] || 0) + 1; }
@@ -3360,7 +3343,7 @@ VU mit LKW (LKW frontal gegen LKW),6.200,6,,,,2,,,1,2,,,,,1,,,,,,,4
     } else if (act === 'clear') {
       if (!confirm('Soll dieser Wache wirklich leeren?')) return;
       dropStationData(b);
-    } else if (act === 'reload') { loadRealbau(true); return renderCenter(); }
+    }
     if (realbau[b] && !Object.keys(realbau[b]).length) delete realbau[b];
     saveRealbau();
     renderCenter();
@@ -3391,12 +3374,7 @@ VU mit LKW (LKW frontal gegen LKW),6.200,6,,,,2,,,1,2,,,,,1,,,,,,,4
   function fpAnalyse(targets) {
     const cats = fpCats;
     const idCache = {};
-    const idsOf = key => {
-      if (idCache[key]) return idCache[key];
-      const seen = new Set(), todo = [key];
-      while (todo.length) { const c = todo.pop(); if (!seen.has(c)) { seen.add(c); todo.push(...(cats[c]?.roles || [])); } }
-      return (idCache[key] = new Set([...seen].flatMap(k => cats[k]?.ids || [])));
-    };
+    const idsOf = key => (idCache[key] ||= categoryIds(cats, key));
     const owned = {};
     rbVehicles.forEach(v => { owned[v.vehicleID] = (owned[v.vehicleID] || 0) + 1; });
 
@@ -3894,7 +3872,7 @@ VU mit LKW (LKW frontal gegen LKW),6.200,6,,,,2,,,1,2,,,,,1,,,,,,,4
       return;
     }
     if (act === 'reset') {
-      if (!confirm('Alle ReSi-Helfer-Einstellungen, Wachen-Notizen und den Tageszähler löschen?')) return;
+      if (!confirm('Wirklich ALLE ReSi-Helfer-Daten löschen? Einstellungen, Notizen, Realbau (auch vorgemerkte Wachen), gelernte Varianten, Auslastung, Kilometer und Tageszähler sind dann weg.')) return;
       [SPEED_KEY, SETTINGS_KEY, NOTES_KEY, DAILY_KEY, TX_KEY, RB_KEY, RBN_KEY, RBO_KEY, RBP_KEY, UTIL_KEY, SLOT_KEY, FU_KEY, KM_KEY, VAR_KEY, VARP_KEY].forEach(k => localStorage.removeItem(k));
       location.reload();
       return;
@@ -3939,7 +3917,13 @@ VU mit LKW (LKW frontal gegen LKW),6.200,6,,,,2,,,1,2,,,,,1,,,,,,,4
       while (list.length && !list[list.length - 1]) list.pop();
       if (!list.length) delete rbNames[nb][v];
       saveRealbau();
-      return renderCenter();
+      // erst neu zeichnen, wenn der Fokus gewandert ist, und ihn dann im nächsten Feld wiederherstellen
+      return setTimeout(() => {
+        const next = document.activeElement?.dataset;
+        const sel = next?.rbnB !== undefined && `#rh-cc [data-rbn-b="${next.rbnB}"][data-rbn-v="${next.rbnV}"][data-rbn-i="${next.rbnI}"]`;
+        renderCenter();
+        if (sel) document.querySelector(sel)?.focus();
+      }, 0);
     }
     const k = e.target.dataset.set;
     if (!k || k === 'volume') return;
@@ -3989,10 +3973,6 @@ VU mit LKW (LKW frontal gegen LKW),6.200,6,,,,2,,,1,2,,,,,1,,,,,,,4
       #rh-mbox .rh-id { font-size:11px; color:#adb5bd; background:rgba(255,255,255,.08); border-radius:999px; padding:1px 8px; font-variant-numeric:tabular-nums; }
       #rh-mbox .rh-state { font-size:11px; font-weight:700; letter-spacing:.05em; text-transform:uppercase; color:var(--state); white-space:nowrap; }
       #rh-mbox .rh-caret { color:#868e96; transition:transform .15s; }
-      #rh-mbox .rh-faxbtn { display:grid; place-items:center; width:24px; height:24px; padding:0; border:2px solid #b1b1b1; border-radius:100px;
-        background:transparent; color:#b1b1b1; cursor:pointer; }
-      #rh-mbox .rh-faxbtn:hover { border-color:#fff; color:#fff; }
-      #rh-mbox .rh-faxbtn svg { width:12px; height:12px; }
       #rh-mbox.rh-collapsed .rh-caret { transform:rotate(-90deg); }
       #rh-mbox.rh-collapsed .rh-body { display:none; }
       #rh-mbox .rh-body { padding:0 12px 10px; }
@@ -4248,10 +4228,9 @@ VU mit LKW (LKW frontal gegen LKW),6.200,6,,,,2,,,1,2,,,,,1,,,,,,,4
       const mins = Math.max(1, Math.round((missionType.duration || 0) / 60));
       box.innerHTML = `
         <div class="rh-top" title="Ein-/ausklappen">
-          <span class="rh-title">${missionType.name}</span>
+          <span class="rh-title">${esc(missionType.name)}</span>
           <span class="rh-id">#${missionType.id}</span>
           <span class="rh-state">${stateText}</span>
-          ${settings.alarmFax ? '<button type="button" class="rh-faxbtn" data-rh-fax title="Alarmfax anzeigen"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 9V3h10v6"/><rect x="3" y="9" width="18" height="9" rx="2"/><path d="M7 14h10v7H7z"/></svg></button>' : ''}
           <span class="rh-caret">▾</span>
         </div>
         <div class="rh-body">
@@ -4265,7 +4244,7 @@ VU mit LKW (LKW frontal gegen LKW),6.200,6,,,,2,,,1,2,,,,,1,,,,,,,4
                 <span class="rh-pips">${pips(r)}</span>
               </div>`).join('') || '<div class="rh-req"><span class="rh-name">Keine Angaben zum Einsatz</span></div>'}
           </div>
-          ${gameMissing ? `<div class="rh-note"><span>⚠</span><span>Lagemeldung: ${gameMissing}</span></div>` : ''}
+          ${gameMissing ? `<div class="rh-note"><span>⚠</span><span>Lagemeldung: ${esc(gameMissing)}</span></div>` : ''}
           ${hint ? `<div class="rh-note"><span>◉</span><span>${hint}</span></div>` : ''}
           <div class="rh-stats">
             <span>Vergütung <b>${range(missionType.credits, missionType.maxCredits)}</b></span>
@@ -4276,7 +4255,6 @@ VU mit LKW (LKW frontal gegen LKW),6.200,6,,,,2,,,1,2,,,,,1,,,,,,,4
         </div>`;
     }
     box.addEventListener('click', e => {
-      if (e.target.closest('[data-rh-fax]')) { showFax(); return; }
       if (!e.target.closest('.rh-top')) return;
       settings.missionBoxCollapsed = !settings.missionBoxCollapsed;
       saveSettings();
@@ -4478,10 +4456,7 @@ VU mit LKW (LKW frontal gegen LKW),6.200,6,,,,2,,,1,2,,,,,1,,,,,,,4
       try {
         const missions = window.top.ControlCenter?.missions, here = missions?.[missionId], there = missions?.[v?.userMissionID];
         const at = window.top.vehicles?.[v?.userVehicleID]?.getLatLng?.() || there;
-        const r = x => x * Math.PI / 180;
-        const a = +at.lat, b = +at.lng, c = +here.lat, d = +here.lng;
-        const h = Math.sin(r(c - a) / 2) ** 2 + Math.cos(r(a)) * Math.cos(r(c)) * Math.sin(r(d - b) / 2) ** 2;
-        const km = 12742 * Math.asin(Math.sqrt(h)) * 1.4; // wie das Spiel: 1,4 × Luftlinie
+        const km = airKm({ lat: +at.lat, lng: +at.lng }, { lat: +here.lat, lng: +here.lng }) * 1.4; // wie das Spiel: 1,4 × Luftlinie
         return isFinite(km) ? km : null;
       } catch (e) { return null; }
     }
@@ -4661,199 +4636,6 @@ VU mit LKW (LKW frontal gegen LKW),6.200,6,,,,2,,,1,2,,,,,1,,,,,,,4
     }
     setInterval(renderMissionEtas, 1000);
 
-    // ---------- Alarmfax: Einsatz als Fax im Stil einer Integrierten Leitstelle (Schreibmaschinentext, 72 Zeichen) ----------
-    const FAX_W = 72;
-    const faxAbbr = c => categories?.[c]?.readableShortName || String(c).toUpperCase();
-    const faxCenter = t => { const s = ` ${t} `, l = Math.floor((FAX_W - s.length) / 2); return '-'.repeat(l) + s + '-'.repeat(FAX_W - l - s.length); };
-    const faxPair = (a, b) => b === undefined ? a : a.padEnd(41) + b; // zweite Spalte wie im Original ab Spalte 42
-    function faxWrap(text, indent = '') {
-      const out = [];
-      String(text || '').split(/\n/).forEach(par => {
-        let line = '';
-        par.split(/\s+/).filter(Boolean).forEach(w => {
-          if ((line + ' ' + w).trim().length > FAX_W - indent.length) { out.push(indent + line); line = w; }
-          else line = (line ? line + ' ' : '') + w;
-        });
-        out.push(indent + line);
-      });
-      return out;
-    }
-    const FAX_CSS = `
-      .rh-fax-sheet { width:100%; max-width:720px; margin:0 auto; background:#fdfdfb; color:#111; padding:34px 36px 40px; box-sizing:border-box;
-        box-shadow:0 12px 40px rgba(0,0,0,.5); border-radius:2px; }
-      .rh-fax-sheet pre { margin:0; font:13px/1.5 "Courier New", Courier, monospace; color:#111 !important; background:transparent; border:0; padding:0;
-        white-space:pre; overflow:hidden; text-shadow:0 0 .5px rgba(0,0,0,.55); }
-      .rh-fax-sheet b { font-weight:700; }
-    `;
-    function faxCategory(name, icon) {
-      const n = String(name || '');
-      if (/fire/i.test(icon) || /brand|brenn|feuer|bma|rauch|qualm|flamm|explosion|glut|schwel/i.test(n)) return ['B', 'B'];
-      if (/police|polizei/i.test(icon) || /diebstahl|einbruch|schlägerei|ruhestörung|randal|überfall|bedrohung|polizei|verdächtig|ladendieb|vandal|demonstr|streit/i.test(n)) return ['P', 'POL'];
-      const cats = Object.keys(missionType?.neededVehicles || {});
-      if (cats.length && cats.every(c => /rtw|ktw|nef|na|rth/i.test(c))) return ['R', 'RD'];
-      return ['T', 'THL'];
-    }
-    // Anrufer aus dem Notruf erkennen – das Spiel nennt den Namen auf viele Arten:
-    // "Ich bin Frau Kraemer", "Ich heiße Fiona Tesch", "Schoch mein Name", "Leopold Hallmann ist mein Name",
-    // "Mein Name? Selbstverständlich! Matilda Goebel.", "der ist Valeria Hermes", oder einfach "Frau Sandmann." als Satz
-    function faxCaller(raw) {
-      if (/^\s*BMA\b/.test(raw || '')) return 'Brandmeldeanlage'; // automatische Meldung, kein Anrufer
-      const t = String(raw || '').replace(/\*[^*]*\*/g, ' ').replace(/(^|\s)(?:ähm|äh|öhm)\.*(?=\s|$)/gi, ' ').replace(/\s+/g, ' ').trim();
-      const N = '[A-ZÄÖÜ][a-zäöüß]+(?:-[A-ZÄÖÜ][a-zäöüß]+)?';
-      const PERSON = `(?:(?:Frau|Herr)\\s+${N}(?:\\s${N})?|${N}(?:\\s${N})?)`;
-      const STOP = /^(?:Guten|Tag|Hallo|Hilfe|Feuer|Polizei|Notruf|Bitte|Schnell|Achtung|Moin|Servus|Grüß|Gott|Danke|Ja|Nein|Oh|Mein|Ich|Hier|Das|Der|Die|Es|Wie|Was|Wo|Kommen|Sie|Herr|Wachtmeister|Selbstverständlich|Klar|Natürlich|Genau|Achso|Bad|Straße|Feuerwehr|Rettungsdienst|Unfall|Hey|Hi|Hallöchen|Mist|Scheiße|Verdammt|Gott)$/;
-      const ok = n => n && !n.split(/\s+/).filter(w => !/^(?:Frau|Herr)$/.test(w)).some(w => STOP.test(w)) ? n : '';
-      const tries = [
-        new RegExp(`(?:[Mm]ein [Nn]ame ist|[Ii]ch hei(?:ß|ss)e|[Ii]ch bin|[Hh]ier (?:ist|spricht)|[Dd]er (?:ist|lautet))\\s+((?:Frau|Herr)\\s+${N}(?:\\s${N})?)`),
-        new RegExp(`(?:[Mm]ein [Nn]ame ist|[Ii]ch hei(?:ß|ss)e|[Hh]ier spricht|[Dd]er (?:ist|lautet))\\s+(${N}(?:\\s${N})?)`),
-        new RegExp(`(${PERSON})\\s+(?:ist\\s+)?mein [Nn]ame`),
-        new RegExp(`[Ii]ch bin (?:der|die)\\s+(?:${N}\\s)?(${N})\\b`),
-        new RegExp(`[Ii]ch bin\\s+(${N}\\s${N})\\b`),
-      ];
-      for (const re of tries) { const n = ok(t.match(re)?.[1]); if (n) return n; }
-      // "Mein Name? Selbstverständlich! Matilda Goebel." – erster Satz danach, der nur aus einem Namen besteht
-      // sonst irgendein Satz, der nur ein Name ist ("Frau Sandmann.", "Lasse Kayser.")
-      const sentences = t.split(/(?<=[.!?])\s+/).map(s => s.replace(/[.!?]+$/, '').trim());
-      const iName = sentences.findIndex(s => /[Mm]ein [Nn]ame$/.test(s));
-      const pool = iName >= 0 ? sentences.slice(iName + 1, iName + 4) : sentences;
-      for (const s of pool) {
-        const m = s.match(new RegExp(`^(?:Ja,\\s*)?((?:Frau|Herr)\\s+${N}(?:\\s${N})?|${N}\\s${N})$`));
-        const n = ok(m?.[1]);
-        if (n) return n;
-      }
-      return '';
-    }
-    async function faxData() {
-      // immer den aktuellen Stand holen (die Liste im Fenster wird nur verzögert aufgefrischt)
-      try { ownVehicles = new Map((await fetch('/api/userVehicles').then(r => r.json())).map(v => [String(v.userVehicleID), v])); }
-      catch (e) { /* dann der letzte Stand */ }
-      let live = null;
-      try { live = window.top.ControlCenter?.missions?.[missionId] || null; } catch (e) { /* eigener Tab */ }
-      const units = [];
-      for (const [id, v] of ownVehicles) if (String(v.userMissionID) === missionId) units.push(v.userVehicleName);
-      document.querySelectorAll('#mission-vehicle-group-by-vehicle .mission-vehicle.mission-vehicle-selected').forEach(el => {
-        const v = ownVehicles.get(String(el.getAttribute('uservehicleid')));
-        if (v && !units.includes(v.userVehicleName)) units.push(v.userVehicleName);
-      });
-      const call = [...document.querySelectorAll('.call-text')].map(c => c.textContent.trim()).filter(Boolean).join(' ');
-      const caller = faxCaller(call);
-      const addr = (document.querySelector('.show-mission-position')?.textContent || live?.address || '').replace(/\s+/g, ' ').trim();
-      const am = addr.match(/^(.*?)\s*(\d{5})\s+(.+)$/);
-      const streetPart = (am ? am[1] : addr.replace(/\s+[A-ZÄÖÜ][\wäöüß-]+(?:\s[A-ZÄÖÜ][\wäöüß-]+)*$/, '')).trim();
-      const sm = streetPart.match(/^(.*?)(?:\s+(\d+\s?[a-zA-Z]?))?$/);
-      const kw = missionType?.name?.trim() || document.getElementById('missionName')?.textContent.trim() || '';
-      const reqs = missionType ? computeCoverage() : [];
-      const need = reqs.reduce((t, r) => t + r.count, 0);
-      const [letter, word] = faxCategory(kw, live?.icon);
-      const size = need >= 6 ? 3 : need >= 3 ? 2 : 1;
-      const ts = live?.timestamp ? new Date(live.timestamp) : new Date();
-      return {
-        termin: isNaN(ts) ? new Date() : ts,
-        caller,
-        street: sm?.[1] || streetPart, house: sm?.[2] || '',
-        ort: am ? `${am[2]} ${am[3]}` : addr.slice(streetPart.length).trim(),
-        coords: live?.lat ? `${(+live.lat).toFixed(5)} ; ${(+live.lng).toFixed(5)} (WGS84)` : '',
-        schlagw: `#${letter}${String(1000 + (+missionTypeId % 9000)).padStart(4, '0')} [${word} ${size}] ${kw}`,
-        prio: letter === 'P' ? 2 : 1,
-        units,
-        call,
-        patients: document.getElementById('patientCountHeader')?.closest('a')?.style.display === 'none' ? ''
-          : document.getElementById('patientCountHeader')?.textContent.trim() || '',
-        lage: gameMissingText(),
-        reqs,
-      };
-    }
-    function faxText(d) {
-      const p2 = n => String(n).padStart(2, '0');
-      const t = d.termin;
-      const sender = (settings.faxSender || 'Integrierte Leitstelle').trim();
-      const L = [];
-      L.push('------ FAX ------- FAX ------- ALARMFAX ------- FAX -------- FAX -------', '');
-      L.push(faxPair(`Absender: ${sender}`, 'Rufnummer: 097112/03574')); // Direktkontakt zur Leitstelle (ausgedacht)
-      L.push('Fax:');
-      L.push(`Termin: ${p2(t.getDate())}.${p2(t.getMonth() + 1)}.${t.getFullYear()} ${p2(t.getHours())}:${p2(t.getMinutes())} Uhr`);
-      L.push(`Einsatz: ${missionId}`, '');
-      L.push(faxCenter('MITTEILER'), '');
-      // ausgedachte Rückrufnummer, je Einsatz immer dieselbe – aus den Nummernblöcken, die für Film und Fernsehen
-      // freigehalten sind, damit niemand Echtes getroffen wird
-      const FAKE = ['030 23125', '040 66969', '069 90009', '089 99998', '0221 4710'];
-      const fakeNo = `${FAKE[+missionId % FAKE.length]}${String(+missionId % 1000).padStart(3, '0')}`;
-      L.push(faxPair(`Name: ${d.caller}`, `Rufnummer: ${fakeNo}`), '');
-      L.push(faxCenter('EINSATZORT'), '');
-      L.push(faxPair(`Straße: ${d.street}`, `Haus-Nr.: ${d.house}`), '');
-      L.push(`Ort: ${d.ort}`, '');
-      L.push('Objekt:', '');
-      L.push(`Koordinaten: ${d.coords}`, '');
-      L.push(faxCenter('EINSATZGRUND'), '');
-      L.push(...faxWrap(`Schlagw.: ${d.schlagw}`));
-      L.push(`Prio.: ${d.prio}`, '');
-      L.push(faxCenter('EINSATZMITTEL'), '');
-      if (d.units.length) d.units.slice().sort(callCmp).forEach(u => L.push(u));
-      else L.push('(noch keine eigenen Einsatzmittel alarmiert)');
-      L.push('');
-      L.push(faxCenter('BEMERKUNG'), '');
-      if (d.reqs.length) L.push(...faxWrap('Mindestens: ' + d.reqs.map(r => `${r.count}x ${faxAbbr(r.cat)}`).join(', ')));
-      if (d.patients) L.push(`Patienten: ${d.patients}`);
-      if (d.lage) L.push(...faxWrap(`Lagemeldung: ${d.lage}`));
-      if (d.call) L.push(...faxWrap(`Anrufer: "${d.call}"`));
-      return L.map(esc).join('\n');
-    }
-    async function showFax() {
-      document.getElementById('rh-fax')?.remove();
-      const d = await faxData();
-      const wrap = document.createElement('div');
-      wrap.id = 'rh-fax';
-      wrap.innerHTML = `<style>
-          #rh-fax { position:fixed; inset:0; z-index:100000; background:rgba(15,17,21,.72); overflow:auto; padding:24px 16px 40px; }
-          #rh-fax .rh-fax-bar { display:flex; gap:8px; justify-content:center; align-items:center; flex-wrap:wrap; margin:0 auto 14px; max-width:720px; }
-          #rh-fax .rh-fax-bar button { border:2px solid #b1b1b1; background:#282c35; color:#fff; border-radius:100px; padding:5px 16px;
-            font:700 12px Arial, sans-serif; cursor:pointer; }
-          #rh-fax .rh-fax-bar button:hover { border-color:#28a745; }
-          #rh-fax .rh-fax-bar button.rh-x:hover { border-color:#DB1111; }
-          #rh-fax .rh-fax-bar label { display:flex; align-items:center; gap:6px; color:#b1b1b1; font:700 11.5px Arial, sans-serif; }
-          #rh-fax .rh-fax-bar input { width:200px; background:#282c35; border:2px solid #b1b1b1; border-radius:100px; color:#fff;
-            padding:4px 12px; font:12px "Segoe UI", sans-serif; }
-          #rh-fax .rh-fax-sheet { animation:rh-fax-in .6s ease-out; }
-          @keyframes rh-fax-in { from { clip-path:inset(0 0 100% 0); transform:translateY(-18px); } to { clip-path:inset(0 0 0 0); } }
-          ${FAX_CSS}
-        </style>
-        <div class="rh-fax-bar">
-          <label>Absender <input type="text" data-fax-sender value="${esc(settings.faxSender || 'Integrierte Leitstelle')}" title="Name deiner Leitstelle auf dem Fax"></label>
-          <button type="button" data-fax="print">Drucken</button>
-          <button type="button" data-fax="refresh">Aktualisieren</button>
-          <button type="button" class="rh-x" data-fax="close">Schließen (Esc)</button>
-        </div>
-        <div class="rh-fax-sheet"><pre>${faxText(d)}</pre></div>`;
-      document.body.appendChild(wrap);
-      const pre = wrap.querySelector('pre');
-      wrap.querySelector('[data-fax-sender]').addEventListener('input', e => {
-        settings.faxSender = e.target.value;
-        saveSettings();
-        pre.innerHTML = faxText(d);
-      });
-      wrap.addEventListener('click', e => {
-        const act = e.target.closest('[data-fax]')?.dataset.fax;
-        if (act === 'close' || e.target === wrap) wrap.remove();
-        else if (act === 'refresh') showFax();
-        else if (act === 'print') printFax(wrap.querySelector('.rh-fax-sheet').outerHTML);
-      });
-    }
-    // Drucken über ein unsichtbares Fenster, damit nur das Blatt gedruckt wird
-    function printFax(sheet) {
-      const f = document.createElement('iframe');
-      f.style.cssText = 'position:fixed;width:0;height:0;border:0;right:0;bottom:0;';
-      document.body.appendChild(f);
-      f.contentDocument.open();
-      f.contentDocument.write(`<!doctype html><html><head><meta charset="utf-8"><title>Alarmfax ${esc(missionId)}</title>
-        <style>${FAX_CSS} @page { margin:15mm; } body { margin:0; } .rh-fax-sheet { box-shadow:none; max-width:none; padding:0; background:#fff; }</style>
-        </head><body>${sheet}</body></html>`);
-      f.contentDocument.close();
-      setTimeout(() => { f.contentWindow.focus(); f.contentWindow.print(); setTimeout(() => f.remove(), 1000); }, 200);
-    }
-    document.addEventListener('keydown', e => {
-      if (e.key === 'Escape' && document.getElementById('rh-fax')) { document.getElementById('rh-fax').remove(); e.stopPropagation(); }
-    }, true);
-
     // gibt true zurück, wenn das Kürzel zu einer Aktion gehört
     function handleCombo(combo, typing) {
       if (!settings.hotkeys || !combo) return false;
@@ -4861,7 +4643,6 @@ VU mit LKW (LKW frontal gegen LKW),6.200,6,,,,2,,,1,2,,,,,1,,,,,,,4
       if (settings.keys.prevMission === combo) return gotoMission(-1);
       if (settings.keys.nextMission === combo) return gotoMission(1);
       if (settings.keys.alarmNext === combo) { alarmAndNext(); return true; }
-      if (settings.keys.fax === combo && settings.alarmFax) { showFax(); return true; }
       const action = Object.keys(MISSION_BUTTONS).find(a => settings.keys[a] === combo);
       if (!action) return false;
       const btn = document.querySelector(MISSION_BUTTONS[action]);
@@ -4880,12 +4661,7 @@ VU mit LKW (LKW frontal gegen LKW),6.200,6,,,,2,,,1,2,,,,,1,,,,,,,4
     window.__rhHotkey = handleCombo;
 
     // Änderungen aus dem Kontrollzentrum der Leitstelle sofort übernehmen
-    window.addEventListener('storage', e => {
-      if (e.key !== SETTINGS_KEY) return;
-      Object.assign(settings, JSON.parse(e.newValue || '{}'));
-      settings.keys = Object.assign({}, DEFAULTS.keys, settings.keys || {});
-      update();
-    });
+    window.addEventListener('storage', e => { if (e.key === SETTINGS_KEY) update(); });
 
     Promise.all([loadCategories(), loadMissionType()]).then(([c, m]) => {
       categories = c;
@@ -4926,12 +4702,6 @@ VU mit LKW (LKW frontal gegen LKW),6.200,6,,,,2,,,1,2,,,,,1,,,,,,,4
       if (handleCombo(comboFromEvent(e), isTypingEl(e.target))) { e.preventDefault(); e.stopImmediatePropagation(); }
     }, true);
     window.__rhHotkey = handleCombo;
-
-    window.addEventListener('storage', e => {
-      if (e.key !== SETTINGS_KEY) return;
-      Object.assign(settings, JSON.parse(e.newValue || '{}'));
-      settings.keys = Object.assign({}, DEFAULTS.keys, settings.keys || {});
-    });
   }
 
   // =====================================================================
@@ -5308,25 +5078,11 @@ VU mit LKW (LKW frontal gegen LKW),6.200,6,,,,2,,,1,2,,,,,1,,,,,,,4
       applyOpen();
     });
     applyOpen();
-    // Funkrufnamen in die Zwischenablage kopieren (mit Ersatzweg, falls die Zwischenablage gesperrt ist)
-    async function copyText(text) {
-      try { await navigator.clipboard.writeText(text); return true; } catch (e) { /* Ersatzweg */ }
-      const ta = document.createElement('textarea');
-      ta.value = text;
-      ta.style.position = 'fixed';
-      ta.style.opacity = '0';
-      document.body.appendChild(ta);
-      ta.select();
-      let ok = false;
-      try { ok = document.execCommand('copy'); } catch (e) { /* nichts */ }
-      ta.remove();
-      return ok;
-    }
     card.addEventListener('click', async e => {
       const copy = e.target.closest('[data-copy]');
       if (copy) {
         e.stopPropagation();
-        const ok = await copyText(copy.dataset.copy);
+        const ok = await copyToClipboard(copy.dataset.copy);
         copy.innerHTML = ok ? '✓' : '✗';
         copy.classList.toggle('rh-done', ok);
         copy.title = ok ? 'Kopiert!' : 'Kopieren nicht möglich';
@@ -5491,7 +5247,7 @@ VU mit LKW (LKW frontal gegen LKW),6.200,6,,,,2,,,1,2,,,,,1,,,,,,,4
           <div><input type="radio" name="rh-pm-veh" id="rh-pm-veh-null" value="null" checked>
             <label for="rh-pm-veh-null">Kein Fahrzeug (Zuordnung aufheben)</label></div>
           ${vs.map(v => `<div><input type="radio" name="rh-pm-veh" id="rh-pm-veh-${v.userVehicleID}" value="${v.userVehicleID}">
-            <label for="rh-pm-veh-${v.userVehicleID}">${v.name} (${v.typ}) – ${v.assignedPersonal.length}/${v.maxPersonal}</label></div>`).join('')}
+            <label for="rh-pm-veh-${v.userVehicleID}">${esc(v.name)} (${esc(v.typ)}) – ${v.assignedPersonal.length}/${v.maxPersonal}</label></div>`).join('')}
         </div>`;
         let box = null; // Inhalt des Spiel-Fensters merken: beim Speichern ist er schon entfernt
         modal(`Fahrzeug zuweisen – ${n} ${n === 1 ? 'Person' : 'Personen'}`, html, 'Zuweisen', 'Abbrechen', () => {

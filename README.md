@@ -16,7 +16,7 @@ Alle Funktionen lassen sich an- und ausschalten: auf der Seite **Module** (Zusam
 
 **Leitstelle**
 - **Fahrzeug-Statusleiste:** Zähler S1–S8 über den Wachen. Ein Klick filtert die Wachenliste nach diesem Status.
-- **Einsatz-Tempo:** Über der Einsatzliste stellst du mit einem Klick um, wie oft neue Einsätze kommen (Pause, 30 s, 1 min …). Die Stufen liest das Skript aus dem Spiel. Unter „Freigaben“ ist die Leiste ausgegraut.
+- **Einsatz-Tempo:** Über der Einsatzliste, in einer Zeile mit der Sortierung, stellst du per Aufklapp-Knopf um, wie oft neue Einsätze kommen (Pause, 30 s, 1 min …). Die Stufen liest das Skript aus dem Spiel. Unter „Freigaben“ ist die Leiste ausgegraut.
 - **Einsatz-Countdown:** Restzeit neben laufenden Einsätzen.
 - **Einsatzinfos:** Mögliche Vergütung direkt in der Einsatzliste.
 - **Einsatzliste sortieren:** Wie im Spiel, nach Alarmierung, Restzeit, Vergütung oder Entfernung zur nächsten eigenen Wache. Der Pfeil dreht die Richtung um. Einsätze und Freigaben merken sich ihre Sortierung getrennt.
@@ -56,7 +56,7 @@ Alle Funktionen lassen sich an- und ausschalten: auf der Seite **Module** (Zusam
 - **Vorgemerkte Wachen beim Kauf:** Im Gebäude-Shop und im Fenster „Neue Wache“ stehen deine vorgemerkten Wachen – Name und Adresse kopieren, oder per Knopf direkt ins Namensfeld bzw. in die Ortssuche eintragen.
 
 **Alarme**
-- **Töne** (ein Modul, einzeln unter Einstellungen › Töne & Hinweise): Sprechwunsch (S5) und neuer Anruf, mit Lautstärke und Probehören. Dazu blinkender Tab-Titel und Desktop-Benachrichtigung.
+- **Töne** (ein Modul, einzeln unter Einstellungen › Töne & Hinweise): Sprechwunsch (S5) und neuer Anruf, mit Lautstärke und Probehören. Dazu die Desktop-Benachrichtigung.
 
 **Einsatzfenster**
 - **Freigabe-Hinweis:** Das Skript merkt sich bei eigenen Einsätzen Lagemeldung und Fahrzeuge vor Ort und lernt aus dem Münzverlauf, was die Variante gebracht hat. Ab welchem Betrag sich eine Freigabe lohnt, stellst du selbst ein.
@@ -65,7 +65,6 @@ Alle Funktionen lassen sich an- und ausschalten: auf der Seite **Module** (Zusam
 - **Listenfilter:** „Nur benötigte“ und ein Umkreis in km.
 - **Hotkeys (frei belegbar):** Alarmieren, Freigeben, Anlegen, mit Zusatztaste jeweils auch „& Schließen“ bzw. „& öffnen“. Mit **A** / **D** springst du zum vorherigen bzw. nächsten Einsatz, mit **Alt+Enter** alarmierst du und springst danach zum nächsten Einsatz.
 - **Weiteralarmierung:** Im Einsatzfenster merkst du Fahrzeuge vor, die noch an einem anderen Einsatz gebunden sind. Die Liste zeigt Fahrzeugtyp und ungefähre Entfernung, die nächsten zuerst. Sobald sie dort fertig sind (Status 1/2), alarmiert das Skript sie automatisch zu diesem Einsatz. Dafür muss die Leitstelle offen sein. Ist der Zieleinsatz vorher erledigt, verfällt die Vormerkung. Mit ✕ brichst du sie ab.
-- **Alarmfax:** Der Einsatz als Fax im Stil einer Integrierten Leitstelle, als Schreibmaschinentext mit den Abschnitten Mitteiler, Einsatzort (Straße, Haus-Nr., Ort, Koordinaten), Einsatzgrund (Schlagwort, Priorität), Einsatzmittel und Bemerkung. Der Anrufer wird aus dem Notruf erkannt, den Absender kannst du selbst eintragen. Zum Drucken gibt es einen eigenen Knopf. Es öffnet sich über das Drucker-Symbol im Einsatz-Check oder mit der Taste **P**.
 - **Stichwort fokussieren:** Beim Anlegen eines Einsatzes steht der Cursor sofort im Einsatzstichwort.
 
 ## Datenschutz
